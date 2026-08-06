@@ -158,21 +158,27 @@ def main():
     eq("제외[g046] risk diff", exc["drop_corrected"]["on"]["risk"] - exc["drop_corrected"]["off"]["risk"], -0.154, 3)
     eq("제외[privacy] AUROC diff", exc["drop_privacy"]["on"]["auroc"] - exc["drop_privacy"]["off"]["auroc"], -0.161, 3)
 
-    # App. config 의 -1 sentinel 패턴 주장. 66개 조합 전부에서 명명된 지역과 전국 합계가
-    # -1 이고 잔여 '기타' 버킷만 값을 갖는다 — 이 모양이 깨지면 부록 문장이 거짓이 된다.
+    # App. config 의 -1 sentinel 주장. 66개 조합 전부에서 모든 지역과 전국이 함께 -1 이고
+    # 카운트와 섞이지 않는다. '기타'는 전국-지역합으로 파생되는 값이라 증거가 아니다 —
+    # 전부 -1 이면 기타는 15 로 강제된다. 한때 부록이 그 15 를 증거로 들었다.
     import csv
     raw = E.parent / "data/raw/kdca_infectious_region.csv"
     if raw.is_file():
         cells = collections.defaultdict(dict)
+        dashes = 0
         for r in csv.reader(open(raw)):
             if r and r[0].isdigit():
+                dashes += r[5] in ("-", "")
                 cells[(r[3], r[0])][r[4]] = int(r[5])
+        eq("스크레이퍼가 남긴 '-' 수", dashes, 0)   # '-' 가 -1 로 바뀐 적 없다는 근거
         neg = {k: v for k, v in cells.items() if any(x == -1 for x in v.values())}
         eq("-1 조합 수", len(neg), 66)
         clean = sum(1 for v in neg.values()
                     if all(x == -1 for reg, x in v.items() if reg != "기타")
-                    and v.get("전국") == -1 and v.get("기타", 0) > 0)
-        eq("-1 패턴이 깨끗한 조합", clean, len(neg))
+                    and v.get("전국") == -1)
+        eq("-1 이 카운트와 안 섞인 조합", clean, len(neg))
+        eq("파생 '기타'가 15 로 강제된 조합", sum(1 for v in neg.values() if v.get("기타") == 15), len(neg))
+        eq("-1 이 나오는 마지막 연도", max(k[1] for k in neg), "2023")
 
     # App. E: stress set 이 6개 stratum 은 설계대로(41/41), 6개는 깨진다(13/63).
     conf = json.load(open(E / "confirmation_summary.json"))
