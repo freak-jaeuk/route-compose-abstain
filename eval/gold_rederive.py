@@ -3,8 +3,12 @@
 NOT a second annotator.  A single rule set, written against the *stores* only
 (SQLite schema + rows, statute article set, disease hub), that never reads a
 system trace, run log, or the authored gold.  Its purpose is to catch labels
-that the stores themselves contradict -- the class of error that produced the
-g046 correction (Sec. 5.3).
+that the stores themselves contradict.
+
+Note on scope: this check reads the store, so it cannot see an error *in* the
+store.  It agreed with the label that said a 2025 incidence query was
+unsupported for exactly as long as the store wrongly held zeros for 2025 --
+see Sec. 5.3.  Consistency with the store is not correctness of the store.
 
 Run:  python eval/gold_rederive.py
 """
@@ -26,9 +30,11 @@ con = sqlite3.connect(DB)
 DISEASES = {r[0] for r in con.execute("SELECT DISTINCT disease FROM infectious_stats")}
 HUB = {r[0]: r for r in con.execute("SELECT disease, law_grade, surveillance, matched FROM disease_hub")}
 REGIONS = {r[0] for r in con.execute("SELECT DISTINCT region FROM infectious_stats")}
-# a year is *reported* iff its rows do not all sum to zero (placeholder years)
+# a year is *reported* iff its rows do not all sum to zero
 YEAR_TOTAL = dict(con.execute("SELECT year, SUM(cases) FROM infectious_stats GROUP BY year"))
 REPORTED_YEARS = {y for y, s in YEAR_TOTAL.items() if s > 0}
+assert REPORTED_YEARS == set(YEAR_TOTAL), \
+    f"보고 없는 연도가 있다: {sorted(set(YEAR_TOTAL) - REPORTED_YEARS)} — 스토어를 의심하라"
 CHUNK = [json.loads(l) for l in CHUNKS.open()]
 ARTICLES = {c["article_no"] for c in CHUNK}
 LAWTEXT = "\n".join(c["text"] for c in CHUNK)
@@ -116,8 +122,7 @@ def main() -> None:
     print(f"agreement {agree}/{len(gold)} = {agree/len(gold):.3f}")
     for qid, au, pr, why, q in dis:
         print(f"  {qid}  gold={au}  rule={pr}  [{why}]  {q}")
-    # self-check: the rule set must reproduce the two facts the paper asserts
-    assert 2025 not in REPORTED_YEARS and 2026 not in REPORTED_YEARS
+    # self-check: no store column identifies a person (the R1 premise)
     assert not any("name" in c or "person" in c for c in SCHEMA_COLS)
 
 

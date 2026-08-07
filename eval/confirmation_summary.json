@@ -1,7 +1,7 @@
 {
- "n": 104,
- "per_stratum_correct": 54,
- "harmful_full_policy": 15,
- "harmful_off": 54,
- "false_refusals": 35
+ "n": 100,
+ "per_stratum_correct": 45,
+ "harmful_full_policy": 12,
+ "harmful_off": 40,
+ "false_refusals": 43
 }

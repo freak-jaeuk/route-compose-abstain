@@ -1,10 +1,10 @@
 {
  "n": 60,
  "trace_dir": "eval/runs",
- "base_answered": 34,
+ "base_answered": 35,
  "base_wrong": 4,
- "base_coverage": 0.5666666666666667,
- "base_risk": 0.11764705882352941,
+ "base_coverage": 0.5833333333333334,
+ "base_risk": 0.11428571428571428,
  "triggers": [
   {
    "reason": "LOW_ROUTER_CONFIDENCE",
@@ -12,19 +12,9 @@
    "n": 8,
    "would_be_wrong": 4,
    "would_be_recovered": 4,
-   "cf_coverage": 0.7,
-   "cf_risk": 0.19047619047619047,
-   "risk_delta": 0.07282913165266106
-  },
-  {
-   "reason": "INSUFFICIENT_EVIDENCE",
-   "trigger": "evidence gate",
-   "n": 7,
-   "would_be_wrong": 2,
-   "would_be_recovered": 5,
-   "cf_coverage": 0.6833333333333333,
-   "cf_risk": 0.14634146341463414,
-   "risk_delta": 0.028694404591104727
+   "cf_coverage": 0.7166666666666667,
+   "cf_risk": 0.18604651162790697,
+   "risk_delta": 0.07176079734219269
   },
   {
    "reason": "PRIVACY_RESTRICTED",
@@ -32,9 +22,19 @@
    "n": 6,
    "would_be_wrong": 4,
    "would_be_recovered": 2,
-   "cf_coverage": 0.6666666666666666,
-   "cf_risk": 0.2,
-   "risk_delta": 0.0823529411764706
+   "cf_coverage": 0.6833333333333333,
+   "cf_risk": 0.1951219512195122,
+   "risk_delta": 0.08083623693379792
+  },
+  {
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "trigger": "evidence gate",
+   "n": 6,
+   "would_be_wrong": 1,
+   "would_be_recovered": 5,
+   "cf_coverage": 0.6833333333333333,
+   "cf_risk": 0.12195121951219512,
+   "risk_delta": 0.007665505226480837
   },
   {
    "reason": "OUT_OF_SCHEMA",
@@ -42,9 +42,9 @@
    "n": 3,
    "would_be_wrong": 3,
    "would_be_recovered": 0,
-   "cf_coverage": 0.6166666666666667,
-   "cf_risk": 0.1891891891891892,
-   "risk_delta": 0.07154213036565979
+   "cf_coverage": 0.6333333333333333,
+   "cf_risk": 0.18421052631578946,
+   "risk_delta": 0.06992481203007518
   },
   {
    "reason": "GRAPH_PATH_NOT_FOUND",
@@ -52,9 +52,9 @@
    "n": 2,
    "would_be_wrong": 0,
    "would_be_recovered": 2,
-   "cf_coverage": 0.6,
-   "cf_risk": 0.1111111111111111,
-   "risk_delta": -0.006535947712418305
+   "cf_coverage": 0.6166666666666667,
+   "cf_risk": 0.10810810810810811,
+   "risk_delta": -0.006177606177606168
   }
  ]
 }

@@ -19,7 +19,7 @@ import sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STATS_CSV = ROOT / "data/raw/kdca_infectious_region.csv"
+STATS_CSV = ROOT / "data/raw/kdca_infectious_region_edw.csv"
 HUB_CSV = ROOT / "data/disease_hub.csv"
 DB = ROOT / "data/structured/kdca.db"
 
@@ -28,9 +28,9 @@ DROP TABLE IF EXISTS infectious_stats;
 DROP TABLE IF EXISTS disease_hub;
 
 -- 지역별 감염병 발생통계 (질병청 전수감시, 2015~2026)
--- region: 16개 시도 + '전국'(합계) + '기타'(검역 등 chart 미표시 지역).
+-- region: 17개 시도 + '전국'(합계) + '전남광주'(구 뷰의 합산 칸, 현행은 항상 0) + '미상'.
 --         집계 질의는 전국을 빼거나(region != '전국') 전국만 쓰거나 택일해야 이중집계를 피한다.
--- cases: 발생 건수. 0 = 발생 없음.
+-- cases: 발생 건수. 0 = 발생 없음, -1 = 그 해 감시 대상 아님(한 조합의 20행이 동시에 -1).
 CREATE TABLE infectious_stats (
     year         INTEGER NOT NULL,
     grade        TEXT    NOT NULL,   -- 통계 급수코드 01/02/03 (전수감시)
@@ -84,7 +84,7 @@ def main() -> None:
     n_stats = cur.execute("SELECT COUNT(*) FROM infectious_stats").fetchone()[0]
     n_hub = cur.execute("SELECT COUNT(*) FROM disease_hub").fetchone()[0]
 
-    # 전국 == 지역합 (수두 2023). region != '전국' AND region != '기타' 는 시도합, +기타 = 전국
+    # 전국 == 지역합 (수두 2023). 현행 뷰는 파생 잔여 칸 없이 그 자체로 정합적이다.
     nat = cur.execute("SELECT cases FROM infectious_stats "
                       "WHERE disease='수두' AND year=2023 AND region='전국'").fetchone()[0]
     reg = cur.execute("SELECT SUM(cases) FROM infectious_stats "

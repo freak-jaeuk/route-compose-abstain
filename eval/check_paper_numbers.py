@@ -158,27 +158,34 @@ def main():
     eq("제외[g046] risk diff", exc["drop_corrected"]["on"]["risk"] - exc["drop_corrected"]["off"]["risk"], -0.154, 3)
     eq("제외[privacy] AUROC diff", exc["drop_privacy"]["on"]["auroc"] - exc["drop_privacy"]["off"]["auroc"], -0.161, 3)
 
-    # App. config 의 -1 sentinel 주장. 66개 조합 전부에서 모든 지역과 전국이 함께 -1 이고
-    # 카운트와 섞이지 않는다. '기타'는 전국-지역합으로 파생되는 값이라 증거가 아니다 —
-    # 전부 -1 이면 기타는 15 로 강제된다. 한때 부록이 그 15 를 증거로 들었다.
+    # App. config 의 출처 주장. 현행(EDW) 뷰는 (질병,연도)마다 20행을 빠짐없이 주고,
+    # -1 은 그 20행 전부에 동시에 나타나며 카운트와 섞이지 않는다. 파생 잔여 칸이 없다.
     import csv
-    raw = E.parent / "data/raw/kdca_infectious_region.csv"
+    raw = E.parent / "data/raw/kdca_infectious_region_edw.csv"
     if raw.is_file():
         cells = collections.defaultdict(dict)
         dashes = 0
         for r in csv.reader(open(raw)):
             if r and r[0].isdigit():
                 dashes += r[5] in ("-", "")
-                cells[(r[3], r[0])][r[4]] = int(r[5])
-        eq("스크레이퍼가 남긴 '-' 수", dashes, 0)   # '-' 가 -1 로 바뀐 적 없다는 근거
+                cells[(r[3], r[0])][r[4]] = int(r[5]) if r[5] not in ("-", "") else None
+        eq("행 수 (64 x 12 x 20)", sum(len(v) for v in cells.values()), 15360)
+        eq("빈칸/대시", dashes, 0)
+        eq("모든 조합이 20행", {len(v) for v in cells.values()}, {20})
         neg = {k: v for k, v in cells.items() if any(x == -1 for x in v.values())}
-        eq("-1 조합 수", len(neg), 66)
-        clean = sum(1 for v in neg.values()
-                    if all(x == -1 for reg, x in v.items() if reg != "기타")
-                    and v.get("전국") == -1)
-        eq("-1 이 카운트와 안 섞인 조합", clean, len(neg))
-        eq("파생 '기타'가 15 로 강제된 조합", sum(1 for v in neg.values() if v.get("기타") == 15), len(neg))
+        eq("-1 조합 수", len(neg), 30)
+        eq("-1 이 20행 전부인 조합", sum(1 for v in neg.values() if all(x == -1 for x in v.values())), 30)
         eq("-1 이 나오는 마지막 연도", max(k[1] for k in neg), "2023")
+        # 구 뷰와의 차이 — 논문 5.3 이 근거로 드는 사실.
+        old = E.parent / "data/raw/kdca_infectious_region.csv"
+        if old.is_file():
+            o = {(r[3], r[0]): int(r[5]) for r in csv.reader(open(old))
+                 if r and r[0].isdigit() and r[4] == "전국"}
+            n = {k: v.get("전국") for k, v in cells.items()}
+            same = [y for y in map(str, range(2015, 2024))
+                    if all(o.get(k) == n[k] for k in n if k[1] == y and k in o)]
+            eq("구 뷰와 완전 일치하는 연도", same, [str(y) for y in range(2015, 2024)])
+            eq("구 뷰 2025 전국이 전부 0", {o[k] for k in o if k[1] == "2025"}, {0})
 
     # App. E: stress set 이 6개 stratum 은 설계대로(41/41), 6개는 깨진다(13/63).
     conf = json.load(open(E / "confirmation_summary.json"))

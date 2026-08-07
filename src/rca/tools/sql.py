@@ -31,8 +31,11 @@ TABLE = "infectious_stats"
 COLS = {"year", "grade", "disease_code", "disease", "region", "cases"}
 AGG = {"sum", "by_year", "by_region", "raw"}
 YEAR_MIN, YEAR_MAX = 2015, 2026
-AGG_REGIONS = {"전국", "기타"}          # 집계행. 시도 목록과 섞으면 이중집계
-MAX_REGIONS = 20                       # 지역 카디널리티(18) 상한. 폭주 방어
+AGG_REGIONS = {"전국"}                  # 유일한 집계행. 시도 목록과 섞으면 이중집계
+# 시도가 아닌 실측 행. 전국 합계에는 들어가지만 시도 비교에서는 빼야 한다.
+# '전남광주'는 구 뷰가 전남·광주를 합쳐 쓰던 칸으로, 현행 뷰에서는 항상 0이다.
+NON_SIDO = {"전남광주", "미상"}
+MAX_REGIONS = 20                       # 지역 카디널리티(20) 상한. 폭주 방어
 
 # 개인 식별 질의 차단 패턴. 이 DB는 집계 통계뿐이라 개인 조회는 스키마 밖이자 PII 위반.
 PII_PATTERNS = [
@@ -103,7 +106,7 @@ def validate(spec: QuerySpec, domain: dict | None = None) -> QuerySpec:
         if r not in dom["region"]:
             raise SqlError("OUT_OF_SCHEMA", f"지역 '{r}' 없음 (시도 단위만 지원)")
         if r in AGG_REGIONS:
-            # 전국은 지역 미지정으로, 기타는 집계행. 시도 목록에 섞으면 sum이 이중집계된다.
+            # 전국은 지역 미지정으로 표현한다. 시도 목록에 섞으면 sum이 이중집계된다.
             raise SqlError("OUT_OF_SCHEMA", f"'{r}'는 시도 목록에 넣을 수 없음 (집계행)")
     for y in (spec.year_from, spec.year_to):
         if y is not None and not (YEAR_MIN <= y <= YEAR_MAX):
@@ -125,7 +128,7 @@ def build(spec: QuerySpec) -> tuple[str, list]:
         params += spec.regions
     elif spec.agg != "by_region":
         # 지역 미지정 = 전국 한 줄. 시도합과 전국을 섞으면 이중집계.
-        # by_region은 시도별로 쪼개는 게 목적이라 전국 필터를 붙이지 않는다(아래서 전국·기타 제외).
+        # by_region은 시도별로 쪼개는 게 목적이라 전국 필터를 붙이지 않는다(아래서 제외).
         where.append("region = ?"); params.append("전국")
     if spec.year_from is not None:
         where.append("year >= ?"); params.append(spec.year_from)
@@ -138,8 +141,10 @@ def build(spec: QuerySpec) -> tuple[str, list]:
     elif spec.agg == "by_year":
         sql = f"SELECT year, SUM(cases) AS cases FROM {TABLE}{w} GROUP BY year ORDER BY year"
     elif spec.agg == "by_region":
-        # by_region은 시도 비교가 목적이므로 전국·기타 합계행을 제외한다
-        w2 = w + (" AND " if w else " WHERE ") + "region NOT IN ('전국','기타')"
+        # by_region은 시도 비교가 목적이므로 전국 합계행과 시도가 아닌 행을 제외한다
+        skip = sorted(AGG_REGIONS | NON_SIDO)
+        w2 = w + (" AND " if w else " WHERE ") + \
+            f"region NOT IN ({','.join(repr(r) for r in skip)})"
         sql = f"SELECT region, SUM(cases) AS cases FROM {TABLE}{w2} GROUP BY region ORDER BY cases DESC"
     else:  # raw
         sql = f"SELECT year, region, disease, cases FROM {TABLE}{w} ORDER BY year, region LIMIT 500"
@@ -193,12 +198,12 @@ if __name__ == "__main__":
     assert inj[0].count("?") == len(inj[1]), "모든 값이 placeholder"
 
     # 3) 화이트리스트 밖 값 → OUT_OF_SCHEMA (결핵은 법엔 있으나 이 통계 범위 밖)
-    dom2 = {"disease": {"수두"}, "region": {"서울", "부산", "전국", "기타"}, "grade": {"02"}}
+    dom2 = {"disease": {"수두"}, "region": {"서울", "부산", "전국", "미상"}, "grade": {"02"}}
     for bad in [QuerySpec(disease="코로나"), QuerySpec(disease="결핵"),
                 QuerySpec(regions=["읍면동"]), QuerySpec(regions=["강남구"]),
                 QuerySpec(year_from=2030), QuerySpec(grade="09"),
                 QuerySpec(regions=["전국", "서울"]),      # 집계행+시도 혼합 → 이중집계 차단
-                QuerySpec(regions=["기타"]),               # 집계행 단독도 금지
+                QuerySpec(regions=["전국"]),               # 집계행 단독도 금지
                 QuerySpec(regions=["서울"] * 21)]:          # 폭주 방어
         try:
             validate(bad, dom2); assert False, f"통과하면 안 됨: {bad}"

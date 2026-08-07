@@ -108,11 +108,6 @@
    "root_cause": "router_no_match"
   },
   {
-   "qid": "g046",
-   "logged_reason": "INSUFFICIENT_EVIDENCE",
-   "root_cause": "router_wrong_path"
-  },
-  {
    "qid": "g055",
    "logged_reason": "OUT_OF_SCHEMA",
    "root_cause": "router_no_match"

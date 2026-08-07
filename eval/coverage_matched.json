@@ -1,30 +1,30 @@
 {
  "n": 60,
- "matched_coverage": 0.5666666666666667,
- "k": 34,
- "risk_abstention_on": 0.11764705882352941,
- "risk_off_confidence_topk": 0.058823529411764705,
- "risk_off_full_coverage": 0.2833333333333333,
+ "matched_coverage": 0.5833333333333334,
+ "k": 35,
+ "risk_abstention_on": 0.11428571428571428,
+ "risk_off_confidence_topk": 0.08571428571428572,
+ "risk_off_full_coverage": 0.26666666666666666,
  "risk_random_rejection": {
-  "mean": 0.28260294117647,
+  "mean": 0.26645714285714156,
   "ci95": [
-   0.17647058823529413,
-   0.38235294117647056
+   0.17142857142857143,
+   0.37142857142857144
   ]
  },
  "tie_break": {
   "boundary_confidence": 0.6,
   "n_above": 13,
-  "n_tied": 31,
-  "n_needed_from_ties": 21,
+  "n_tied": 32,
+  "n_needed_from_ties": 22,
   "unanswerable_among_ties": 4,
   "risk_best_case": 0.0,
-  "risk_worst_case": 0.11764705882352941,
-  "risk_random_tiebreak_mean": 0.07950000000000258,
+  "risk_worst_case": 0.11428571428571428,
+  "risk_random_tiebreak_mean": 0.07832857142857445,
   "risk_random_tiebreak_ci95": [
-   0.029411764705882353,
-   0.11764705882352941
+   0.02857142857142857,
+   0.11428571428571428
   ],
-  "frac_not_better_than_policy": 0.1905
+  "frac_not_better_than_policy": 0.203
  }
 }

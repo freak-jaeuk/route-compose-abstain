@@ -137,6 +137,9 @@ def main() -> None:
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--game", type=int, choices=sorted(_GAMES), default=4,
                     help="분해할 플레이어 수. 4=논문의 실행 게이트만, 5=이 벤치마크에서 발화하는 전부")
+    ap.add_argument("--shard", default=None, metavar="i/k",
+                    help="조건 목록을 k등분해 i번째만 실행하고 종료. 조건별로 파일이 갈리므로 "
+                         "샤드끼리 겹치지 않는다. 집계는 --shard 없이 한 번 더 부르면 된다.")
     args = ap.parse_args()
 
     global PLAYERS, SUFFIX, ALWAYS_ON, OUT
@@ -157,6 +160,16 @@ def main() -> None:
     if args.dry:
         for s, n in todo:
             print(f"  {n:14s} on={sorted(SHORT[p] for p in s) or '없음'}")
+        return
+
+    if args.shard:
+        i, k = (int(x) for x in args.shard.split("/"))
+        mine = todo[i::k]
+        print(f"샤드 {i}/{k}: {len(mine)}개 — {[n for _, n in mine]}", flush=True)
+        if mine:
+            agents = Agents()
+            for s, n in mine:
+                run_condition(n, ALWAYS_ON | s, gold_rows, agents)
         return
 
     if todo:

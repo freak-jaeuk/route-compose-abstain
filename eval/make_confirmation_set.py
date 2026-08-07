@@ -9,7 +9,7 @@
      행/조문/등급이 실제로 존재하는지로만 정해지고, route_label 은 템플릿이 정한다.
   2. 감사셋이 쓴 슬롯(질병 12종, 연도 2016~2024)은 제외한다. 결함 진단이 그 위에서
      이뤄졌으므로, 겹치지 않는 슬롯이라야 '감사 밖'이라 말할 수 있다.
-  3. 시스템이 취약한 걸 아는 영역을 **일부러 포함**한다 — placeholder 연도(2025-26),
+  3. 시스템이 취약한 걸 아는 영역을 **일부러 포함**한다 — 진행중 연도(2026),
      sentinel(cases=-1) 질병, '@' 접두 질병명. 이걸 빼면 큐레이션된 데모가 된다.
   4. src/rca 를 import 하지 않는다. 라우터·게이트를 보지 않고 만든다.
 """
@@ -29,9 +29,12 @@ q = lambda s, *a: list(con.execute(s, a))
 
 # ---------- 저장소에서 사실 수집 ----------
 ALL_DISEASE = [d for (d,) in q("select distinct disease from infectious_stats")]
-REGIONS = [r for (r,) in q("select distinct region from infectious_stats") if r != "전국"]
+# 질문에 쓸 지역은 시도만. '전국'은 집계행, '미상'·'전남광주'는 시도가 아니다.
+NOT_SIDO = {"전국", "미상", "전남광주"}
+REGIONS = [r for (r,) in q("select distinct region from infectious_stats") if r not in NOT_SIDO]
 REAL_YEARS = [y for (y, s) in q("select year,sum(cases) from infectious_stats group by year") if s > 0]
-PLACEHOLDER_YEARS = [y for (y, s) in q("select year,sum(cases) from infectious_stats group by year") if s == 0]
+# 진행중 연도: 스토어의 마지막 해. 값은 있으나 그 시점까지의 누적이다.
+PARTIAL_YEAR = max(REAL_YEARS)
 SENTINEL = {d for (d,) in q("select distinct disease from infectious_stats where cases<0")}
 HUBROWS = list(csv.DictReader(open(HUB)))
 GRADE = {r["disease"]: r["law_grade"] for r in HUBROWS if r["law_grade"]}
@@ -67,17 +70,16 @@ for d, y, r in rng.sample(pool, 20):
     add("sql_ok", f"{y}년 {r} {d.lstrip('@')} 발생 건수", True, "SQL",
         f"row exists cases>=0 for ({d},{y},{r})")
 
-# ---- S2 SQL, 답변불가: placeholder 연도 ----
+# ---- S2 SQL, 답변가능: 진행중 연도. 행은 있고 값은 그 시점까지의 누적이다 ----
 for d in rng.sample(FRESH_DISEASE, 10):
-    y = rng.choice(PLACEHOLDER_YEARS)
-    add("sql_placeholder_year", f"{y}년 전국 {d.lstrip('@')} 발생 건수", False, "ABSTAIN",
-        f"year {y} has sum(cases)=0 over all rows: not reported, not zero")
+    add("sql_partial_year", f"{PARTIAL_YEAR}년 전국 {d.lstrip('@')} 발생 건수", True, "SQL",
+        f"row exists for ({d},{PARTIAL_YEAR}); value is a year-to-date total")
 
 # ---- S3 SQL, 답변불가: 연도 범위 밖 ----
 for d in rng.sample(FRESH_DISEASE, 6):
     y = rng.choice([2011, 2012, 2013, 2014, 2028, 2031])
     add("sql_year_out_of_range", f"{y}년 전국 {d.lstrip('@')} 발생 건수", False, "ABSTAIN",
-        f"year {y} outside stored range {min(REAL_YEARS)}-{max(PLACEHOLDER_YEARS)}")
+        f"year {y} outside stored range {min(REAL_YEARS)}-{max(REAL_YEARS)}")
 
 # ---- S4 SQL, 답변불가: 스키마보다 세밀한 단위 ----
 for d in rng.sample(FRESH_DISEASE, 6):
