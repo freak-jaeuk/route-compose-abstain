@@ -1,7 +1,8 @@
 """논문에 인쇄된 수치가 raw trace 에서 그대로 재현되는지 검사한다.
 
-gold label 을 한 번 고쳤을 때 논문·RESULTS.md 의 여러 수치가 조용히 stale 이 됐다
-(u_T, repair recall, evidence marginal, Shapley CI, false-refusal 수, LOO 부호).
+스토어나 gold 를 한 번 건드리면 논문의 여러 수치가 조용히 stale 이 된다
+(u_T, evidence marginal, Shapley CI, false-refusal 수, LOO 부호). 실제로 두 번 그랬다:
+gold 정정 때 한 번, 스토어를 폐기된 포털 뷰에서 현행 뷰로 옮겼을 때 또 한 번.
 그 부류를 다시 놓치지 않기 위한 회귀 검사다. 새 실행 없이 eval/runs 만 읽는다.
 
     python eval/check_paper_numbers.py
@@ -37,45 +38,45 @@ def main():
         if g != want:
             fails.append(f"{label}: 계산 {g!r} != 논문 {want!r}")
 
-    eq("gold answerable", N_ANS, 43)
-    eq("gold unanswerable", N_UNANS, 17)
+    eq("gold answerable", N_ANS, 44)
+    eq("gold unanswerable", N_UNANS, 16)
 
     ans_on, harm_on = answered("proposed")
     ans_off, harm_off = answered("no_abstain")
-    eq("ON answered", ans_on, 34)
+    eq("ON answered", ans_on, 35)
     eq("ON harmful", harm_on, 4)
-    eq("ON risk", harm_on / ans_on, 0.118, 3)
-    eq("OFF risk", harm_off / ans_off, 0.283, 3)
-    eq("risk difference", harm_on / ans_on - harm_off / ans_off, -0.166, 3)
+    eq("ON risk", harm_on / ans_on, 0.114, 3)
+    eq("OFF risk", harm_off / ans_off, 0.267, 3)
+    eq("risk difference", harm_on / ans_on - harm_off / ans_off, -0.152, 3)
 
     refused = [r for r in runs("proposed") if r["verdict"] != "ANSWER"]
     tp = [r for r in refused if not GOLD[r["qid"]]]
-    eq("refused", len(refused), 26)
-    eq("correct unanswerable refusals", len(tp), 13)
+    eq("refused", len(refused), 25)
+    eq("correct unanswerable refusals", len(tp), 12)
     eq("false refusals", len(refused) - len(tp), 13)
-    eq("abstention precision", len(tp) / len(refused), 0.500, 3)
-    eq("abstention recall", len(tp) / N_UNANS, 0.765, 3)
+    eq("abstention precision", len(tp) / len(refused), 0.480, 3)
+    eq("abstention recall", len(tp) / N_UNANS, 0.750, 3)
 
-    # Table 2 의 n_T / u_T. 합이 26 / 13 이어야 Table 1 과 어긋나지 않는다.
+    # Table 2 의 n_T / u_T. 합이 25 / 12 여야 Table 1 과 어긋나지 않는다.
     n_t = collections.Counter(r["abstain_reason"] for r in refused)
     u_t = collections.Counter(r["abstain_reason"] for r in tp)
-    for code, n, u in [("INSUFFICIENT_EVIDENCE", 7, 2), ("LOW_ROUTER_CONFIDENCE", 8, 4),
+    for code, n, u in [("INSUFFICIENT_EVIDENCE", 6, 1), ("LOW_ROUTER_CONFIDENCE", 8, 4),
                        ("OUT_OF_SCHEMA", 3, 3), ("PRIVACY_RESTRICTED", 6, 4),
                        ("GRAPH_PATH_NOT_FOUND", 2, 0)]:
         eq(f"n_T[{code}]", n_t[code], n)
         eq(f"u_T[{code}]", u_t[code], u)
-    eq("Σn_T", sum(n_t.values()), 26)
-    eq("Σu_T", sum(u_t.values()), 13)
+    eq("Σn_T", sum(n_t.values()), 25)
+    eq("Σu_T", sum(u_t.values()), 12)
 
     # log-based estimator. 표에 인쇄된 것과 같은 '켜는' 규약이어야 한다.
-    eq("Est[evidence]", 4 / 34 - (4 + u_t["INSUFFICIENT_EVIDENCE"]) / (34 + n_t["INSUFFICIENT_EVIDENCE"]),
-       -0.029, 3)
+    eq("Est[evidence]", 4 / 35 - (4 + u_t["INSUFFICIENT_EVIDENCE"]) / (35 + n_t["INSUFFICIENT_EVIDENCE"]),
+       -0.008, 3)
 
     shap = json.load(open(E / "shapley5.json"))
-    eq("Σφ (efficiency)", sum(shap["shapley"].values()), -0.166, 3)
+    eq("Σφ (efficiency)", sum(shap["shapley"].values()), -0.152, 3)
     # LOO 는 v(N)-v(N∖{i}) 이므로 φ 와 같은 부호 규약이다. 예전에 여기서 뒤집혔다.
-    eq("ΣLOO", sum(shap["leave_one_out"].values()), 0.005, 3)
-    eq("LOO[evidence]", shap["leave_one_out"]["INSUFFICIENT_EVIDENCE"], -0.007, 3)
+    eq("ΣLOO", sum(shap["leave_one_out"].values()), 0.026, 3)
+    eq("LOO[evidence]", shap["leave_one_out"]["INSUFFICIENT_EVIDENCE"], 0.014, 3)
     eq("LOO[router]", shap["leave_one_out"]["LOW_ROUTER_CONFIDENCE"], 0.012, 3)
     a_loo, _ = answered("loo_insufficient_evidence")
     eq("evidence 제거 시 응답", a_loo, 40)
@@ -83,12 +84,12 @@ def main():
     # 논문이 인용하는 두 부트스트랩. 서로 다른 재표집이므로 섞이면 안 된다.
     cl = json.load(open(E / "shapley_cluster_bootstrap.json"))["result"]
     lo, hi = cl["INSUFFICIENT_EVIDENCE"]["ci"]
-    eq("cluster CI[evidence] lo", lo, -0.150, 3)
-    eq("cluster CI[evidence] hi", hi, -0.035, 3)
+    eq("cluster CI[evidence] lo", lo, -0.131, 3)
+    eq("cluster CI[evidence] hi", hi, -0.022, 3)
     it = json.load(open(E / "shapley5_bootstrap.json"))["result"]
     lo, hi = it["OUT_OF_SCHEMA"]["ci"]
-    eq("item CI[schema] lo", lo, -0.063, 3)
-    eq("item CI[schema] hi", hi, -0.007, 3)
+    eq("item CI[schema] lo", lo, -0.065, 3)
+    eq("item CI[schema] hi", hi, -0.008, 3)
 
     causes = json.load(open(E / "refusal_causes.json"))["false_refusals"]
     accurate = sum(1 for r in causes if (r["logged_reason"], r["root_cause"]) in {
@@ -98,30 +99,30 @@ def main():
 
     # evidence gate 단독이 shipped 를 지배한다는 §5.2 의 주장.
     a_e, h_e = answered("shap5_E")
-    eq("evidence 단독 응답", a_e, 40)
+    eq("evidence 단독 응답", a_e, 41)
     eq("evidence 단독 오답", h_e, 4)
 
     # Table 2 의 Est. 합. 추정량이 측정치를 1.5배 과대평가한다는 §5.2 주장의 근거.
-    eq("ΣEst", sum(4 / 34 - (4 + u_t[c]) / (34 + n_t[c]) for c in n_t), -0.249, 3)
+    eq("ΣEst", sum(4 / 35 - (4 + u_t[c]) / (35 + n_t[c]) for c in n_t), -0.224, 3)
 
     # §5.2 recapture. LOO 가 정확히 0 인 게이트 ⟺ recapture 가 1 이라는 이분법.
     base = {r["qid"]: (r["verdict"], r["abstain_reason"]) for r in runs("proposed")}
     for code, want in [("OUT_OF_SCHEMA", (3, 3)), ("PRIVACY_RESTRICTED", (6, 6)),
-                       ("GRAPH_PATH_NOT_FOUND", (2, 2)), ("INSUFFICIENT_EVIDENCE", (1, 7)),
+                       ("GRAPH_PATH_NOT_FOUND", (2, 2)), ("INSUFFICIENT_EVIDENCE", (1, 6)),
                        ("LOW_ROUTER_CONFIDENCE", (4, 8))]:
         targets = [q for q, (v, c) in base.items() if v != "ANSWER" and c == code]
         off = {r["qid"]: r["verdict"] for r in runs(f"loo_{code.lower()}")}
         eq(f"recapture[{code}]", (sum(1 for q in targets if off[q] != "ANSWER"), len(targets)), want)
 
     # §5.1 의 evidence-count 베이스라인. recall 은 정책과 '동일'하다 — 한때 여기서
-    # "better on both counts" 라고 썼는데 recall 은 양쪽 다 13/17 이다.
+    # "better on both counts" 라고 썼는데 recall 은 양쪽 다 12/16 이다.
     ez = {r["qid"] for r in runs("no_abstain") if abs(r["answer_confidence"] - 0.5) < 1e-9}
     ez_tp = {q for q in ez if not GOLD[q]}
-    eq("evidence-zero 거절 수", len(ez), 16)
-    # 13/16 = 0.8125. 논문은 관례대로 half-up 해서 0.813 을 인쇄한다 (파이썬 round 는 0.812).
-    eq("evidence-zero precision", (len(ez_tp), len(ez)), (13, 16))
+    eq("evidence-zero 거절 수", len(ez), 15)
+    # 12/15 = 0.800 정확히 떨어진다.
+    eq("evidence-zero precision", (len(ez_tp), len(ez)), (12, 15))
     if ez_tp != {r["qid"] for r in tp}:
-        fails.append("evidence-zero 가 잡는 unanswerable 집합이 정책과 다르다 — §5.1 'same 13' 주장 붕괴")
+        fails.append("evidence-zero 가 잡는 unanswerable 집합이 정책과 다르다 — §5.1 'same 12' 주장 붕괴")
 
     # §5.1 의 Holm 결과. AURC 는 통과하지 못하고 AUROC 는 통과한다는 것이 헤드라인 방어다.
     holm = {t["test"]: t for t in json.load(open(E / "holm.json"))["tests"]}
@@ -131,10 +132,9 @@ def main():
                            ("AUROC, router confidence", False)]:
         eq(f"Holm[{name}]", holm[name]["survives_holm"], survives)
 
-    # --- v24 에서 논문에 새로 인쇄한 값들 ---
     # Table 2 Rec. 열 (recapture). 완전 recapture 인 게이트가 정확히 LOO=0 인 게이트여야 한다.
     for code, want in [("OUT_OF_SCHEMA", (3, 3)), ("PRIVACY_RESTRICTED", (6, 6)),
-                       ("GRAPH_PATH_NOT_FOUND", (2, 2)), ("INSUFFICIENT_EVIDENCE", (1, 7)),
+                       ("GRAPH_PATH_NOT_FOUND", (2, 2)), ("INSUFFICIENT_EVIDENCE", (1, 6)),
                        ("LOW_ROUTER_CONFIDENCE", (4, 8))]:
         targets = [q for q, (v, c) in base.items() if v != "ANSWER" and c == code]
         off = {r["qid"]: r["verdict"] for r in runs(f"loo_{code.lower()}")}
@@ -156,7 +156,7 @@ def main():
     # App. excl: 두 제외 시나리오의 risk/AUROC 차이.
     exc = json.load(open(E / "sensitivity.json"))
     eq("제외[g046] risk diff", exc["drop_corrected"]["on"]["risk"] - exc["drop_corrected"]["off"]["risk"], -0.154, 3)
-    eq("제외[privacy] AUROC diff", exc["drop_privacy"]["on"]["auroc"] - exc["drop_privacy"]["off"]["auroc"], -0.161, 3)
+    eq("제외[privacy] AUROC diff", exc["drop_privacy"]["on"]["auroc"] - exc["drop_privacy"]["off"]["auroc"], -0.163, 3)
 
     # App. config 의 출처 주장. 현행(EDW) 뷰는 (질병,연도)마다 20행을 빠짐없이 주고,
     # -1 은 그 20행 전부에 동시에 나타나며 카운트와 섞이지 않는다. 파생 잔여 칸이 없다.
@@ -189,8 +189,8 @@ def main():
 
     # App. E: stress set 이 6개 stratum 은 설계대로(41/41), 6개는 깨진다(13/63).
     conf = json.load(open(E / "confirmation_summary.json"))
-    eq("stress set n", conf["n"], 104)
-    eq("stress set 정답", conf["per_stratum_correct"], 54)   # 41 + 13
+    eq("stress set n", conf["n"], 100)
+    eq("stress set 정답", conf["per_stratum_correct"], 45)
 
     if fails:
         print(f"실패 {len(fails)}건:")
