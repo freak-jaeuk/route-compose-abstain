@@ -140,6 +140,17 @@ def main():
                         ("AURC difference", 0.067), ("AUGRC difference", 0.341),
                         ("AUROC, router confidence", 0.540)]:
         eq(f"p[{name}]", holm[name]["null_p"], p_val, len(str(p_val).split(".")[1]))
+    # 통과 4개는 실제 family 크기 7 에서만 성립한다. 한때 "m=13 까지 유지" 라고 인쇄했는데
+    # 귀무중심 p 로 바꾼 뒤로는 m=8 부터 이미 3개로 준다 — 확대 주장은 다시 넣지 말 것.
+    ps = sorted(t["null_p"] for t in holm.values())
+    def n_surv(m):
+        still, k = True, 0
+        for r, pv in enumerate(ps):
+            still = still and pv <= 0.05 / (m - r)
+            k += still
+        return k
+    eq("Holm 통과수 (m=7)", n_surv(7), 4)
+    eq("Holm 통과수 (m=8)", n_surv(8), 3)
 
     # Table 2 Rec. 열 (recapture). 완전 recapture 인 게이트가 정확히 LOO=0 인 게이트여야 한다.
     for code, want in [("OUT_OF_SCHEMA", (3, 3)), ("PRIVACY_RESTRICTED", (6, 6)),
