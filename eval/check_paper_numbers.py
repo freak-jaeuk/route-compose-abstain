@@ -125,12 +125,21 @@ def main():
         fails.append("evidence-zero 가 잡는 unanswerable 집합이 정책과 다르다 — §5.1 'same 12' 주장 붕괴")
 
     # §5.1 의 Holm 결과. AURC 는 통과하지 못하고 AUROC 는 통과한다는 것이 헤드라인 방어다.
+    # 논문은 귀무중심 부트스트랩 검정을 인쇄한다. 구간 역산 p 도 같은 판정이어야 한다 —
+    # 부록이 "nothing below turns on the choice" 라고 쓴다. (방향까지 주장하면 안 된다:
+    # 구간 역산 p 는 작은 다섯 검정에서만 더 작고 큰 두 검정에서는 더 크다.)
     holm = {t["test"]: t for t in json.load(open(E / "holm.json"))["tests"]}
     for name, survives in [("AUROC difference", True), ("risk difference", True),
                            ("AUROC, cited-source count", True), ("AUROC, evidence count", True),
                            ("AURC difference", False), ("AUGRC difference", False),
                            ("AUROC, router confidence", False)]:
-        eq(f"Holm[{name}]", holm[name]["survives_holm"], survives)
+        eq(f"Holm[{name}]", holm[name]["survives_holm_nullholm"], survives)
+        eq(f"Holm 구간역산[{name}]", holm[name]["survives_holm_holm"], survives)
+    for name, p_val in [("AUROC, cited-source count", 0.0009), ("risk difference", 0.0047),
+                        ("AUROC difference", 0.0069), ("AUROC, evidence count", 0.011),
+                        ("AURC difference", 0.067), ("AUGRC difference", 0.341),
+                        ("AUROC, router confidence", 0.540)]:
+        eq(f"p[{name}]", holm[name]["null_p"], p_val, len(str(p_val).split(".")[1]))
 
     # Table 2 Rec. 열 (recapture). 완전 recapture 인 게이트가 정확히 LOO=0 인 게이트여야 한다.
     for code, want in [("OUT_OF_SCHEMA", (3, 3)), ("PRIVACY_RESTRICTED", (6, 6)),

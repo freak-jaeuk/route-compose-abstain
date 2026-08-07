@@ -37,10 +37,10 @@ def alt_score(by, qid, which):
 
 
 def asl(draws):
-    """양측 achieved significance level, 그리고 그것이 상한인지.
+    """구간 역산(interval-inversion) 양측 p. 백분위 구간이 0 을 배제하는 최소 alpha 다.
 
     2*min(le,ge)/B 이므로 얻을 수 있는 0 아닌 값은 2/B 의 배수다. min 이 0 이면
-    참 ASL 은 이 표본으로 분해되지 않으므로 값이 아니라 상한 2/B 로 보고해야 한다.
+    참값은 이 표본으로 분해되지 않으므로 값이 아니라 상한 2/B 로 보고해야 한다.
     (예전에 여기서 1/B 로 clip 해 논문에 p=0.0001 을 인쇄했는데, 그건 이 추정량이
     낼 수 없는 값이다.)
     """
@@ -49,6 +49,20 @@ def asl(draws):
     if k == 0:
         return 2.0 / n, True
     return min(1.0, 2.0 * k / n), False
+
+
+def null_p(draws, obs):
+    """귀무 중심 부트스트랩 검정. p = Pr(|d* - d_hat| >= |d_hat|).
+
+    구간 역산 p 는 백분위 구간과의 쌍대성에서 나오지 검정 구성에서 나오지 않는다.
+    부트스트랩 분포를 관측값만큼 평행이동해 H0: d=0 아래 분포로 쓰는 쪽이
+    가설검정으로서 근거가 분명하다. 두 정의가 같은 판정을 주는지는 실측으로 본다.
+    """
+    n = len(draws)
+    k = sum(1 for d in draws if abs(d - obs) >= abs(obs))
+    if k == 0:
+        return 1.0 / n, True
+    return min(1.0, k / n), False
 
 
 def main() -> None:
@@ -98,26 +112,41 @@ def main() -> None:
         obs = fn(qids)
         draws = [fn(s) for s in samples]
         p, bounded = asl(draws)
-        rows.append({"test": name, "observed": obs, "asl": p, "asl_is_upper_bound": bounded})
+        np_, np_bounded = null_p(draws, obs)
+        rows.append({"test": name, "observed": obs, "asl": p, "asl_is_upper_bound": bounded,
+                     "null_p": np_, "null_p_is_upper_bound": np_bounded})
 
     # Holm-Bonferroni: p 오름차순, i 번째 임계값 alpha/(m-i), 처음 실패하는 곳에서 전부 중단.
     m = len(rows)
-    order = sorted(range(m), key=lambda i: rows[i]["asl"])
-    still = True
-    for rank, i in enumerate(order):
-        thr = ALPHA / (m - rank)
-        rows[i]["holm_threshold"] = thr
-        rows[i]["survives_holm"] = still and rows[i]["asl"] <= thr
-        if not rows[i]["survives_holm"]:
-            still = False
+
+    def holm(key, flag):
+        order = sorted(range(m), key=lambda i: rows[i][key])
+        still = True
+        for rank, i in enumerate(order):
+            thr = ALPHA / (m - rank)
+            rows[i][f"{flag}_threshold"] = thr
+            rows[i][f"survives_holm_{flag}"] = still and rows[i][key] <= thr
+            if not rows[i][f"survives_holm_{flag}"]:
+                still = False
+        return order
+
+    order = holm("asl", "holm")
+    holm("null_p", "nullholm")
+    for r in rows:                       # 논문이 쓰는 이름은 하나로 유지
+        r["holm_threshold"] = r["holm_threshold"]
+        r["survives_holm"] = r["survives_holm_holm"]
 
     print(f"페어드 항목 부트스트랩 B={args.B}, seed={args.seed}, Holm m={m}, alpha={ALPHA}\n")
-    print(f"{'test':28s} {'observed':>10s} {'ASL':>9s} {'Holm 임계':>10s}  통과")
+    print(f"{'test':28s} {'observed':>10s} {'구간역산p':>10s} {'통과':>5s} {'귀무중심p':>10s} {'통과':>5s}")
     for i in order:
         r = rows[i]
-        mark = "<" if r["asl_is_upper_bound"] else " "
-        print(f"{r['test']:28s} {r['observed']:+10.4f} {mark}{r['asl']:8.4f} {r['holm_threshold']:10.5f}  "
-              f"{'YES' if r['survives_holm'] else 'no'}")
+        m1 = "<" if r["asl_is_upper_bound"] else " "
+        m2 = "<" if r["null_p_is_upper_bound"] else " "
+        print(f"{r['test']:28s} {r['observed']:+10.4f} {m1}{r['asl']:9.4f} "
+              f"{'YES' if r['survives_holm_holm'] else 'no':>5s} "
+              f"{m2}{r['null_p']:9.4f} {'YES' if r['survives_holm_nullholm'] else 'no':>5s}")
+    same = all(r["survives_holm_holm"] == r["survives_holm_nullholm"] for r in rows)
+    print(f"\n두 정의의 Holm 판정 일치: {same}")
 
     out = E / "holm.json"
     out.write_text(json.dumps({"B": args.B, "seed": args.seed, "alpha": ALPHA,

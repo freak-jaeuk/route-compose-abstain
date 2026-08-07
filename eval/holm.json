@@ -10,7 +10,12 @@
    "observed": -0.1523809523809524,
    "asl": 0.0016,
    "asl_is_upper_bound": false,
+   "null_p": 0.0047,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.01,
+   "survives_holm_holm": true,
+   "nullholm_threshold": 0.008333333333333333,
+   "survives_holm_nullholm": true,
    "survives_holm": true
   },
   {
@@ -18,7 +23,12 @@
    "observed": 0.03147286821705432,
    "asl": 0.0352,
    "asl_is_upper_bound": false,
+   "null_p": 0.067,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.016666666666666666,
+   "survives_holm_holm": false,
+   "nullholm_threshold": 0.016666666666666666,
+   "survives_holm_nullholm": false,
    "survives_holm": false
   },
   {
@@ -26,7 +36,12 @@
    "observed": -0.11931818181818177,
    "asl": 0.0006,
    "asl_is_upper_bound": false,
+   "null_p": 0.0069,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.008333333333333333,
+   "survives_holm_holm": true,
+   "nullholm_threshold": 0.01,
+   "survives_holm_nullholm": true,
    "survives_holm": true
   },
   {
@@ -34,7 +49,12 @@
    "observed": 0.010000000000000023,
    "asl": 0.3474,
    "asl_is_upper_bound": false,
+   "null_p": 0.3414,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.025,
+   "survives_holm_holm": false,
+   "nullholm_threshold": 0.025,
+   "survives_holm_nullholm": false,
    "survives_holm": false
   },
   {
@@ -42,7 +62,12 @@
    "observed": -0.13068181818181812,
    "asl": 0.0002,
    "asl_is_upper_bound": true,
+   "null_p": 0.0009,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.0071428571428571435,
+   "survives_holm_holm": true,
+   "nullholm_threshold": 0.0071428571428571435,
+   "survives_holm_nullholm": true,
    "survives_holm": true
   },
   {
@@ -50,7 +75,12 @@
    "observed": -0.06818181818181823,
    "asl": 0.0046,
    "asl_is_upper_bound": false,
+   "null_p": 0.0111,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.0125,
+   "survives_holm_holm": true,
+   "nullholm_threshold": 0.0125,
+   "survives_holm_nullholm": true,
    "survives_holm": true
   },
   {
@@ -58,7 +88,12 @@
    "observed": 0.005681818181818232,
    "asl": 0.5904,
    "asl_is_upper_bound": false,
+   "null_p": 0.5402,
+   "null_p_is_upper_bound": false,
    "holm_threshold": 0.05,
+   "survives_holm_holm": false,
+   "nullholm_threshold": 0.05,
+   "survives_holm_nullholm": false,
    "survives_holm": false
   }
  ]
