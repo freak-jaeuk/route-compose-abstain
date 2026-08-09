@@ -59,7 +59,7 @@ def main() -> None:
         if out.exists():
             done = {json.loads(l)["qid"] for l in out.read_text(encoding="utf-8").splitlines()
                     if l.strip() and '"_run"' in l}
-        tr = Tracer(out, run_id="eval", system=cfg["name"], backbone="gpt-oss-20b",
+        tr = Tracer(out, run_id="eval", system=cfg["name"], backbone=None,   # use_llm=False, generate=False — 이 실행에는 LLM 이 없다
                     temperature=0.0, seed=0)
         t0 = time.perf_counter()
         for g in gold:

@@ -117,7 +117,7 @@ def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents) -> 
     done = done_qids(out)
     if len(done) >= len(gold_rows):
         return
-    tr = Tracer(out, run_id="shapley", system=name, backbone="gpt-oss-20b",
+    tr = Tracer(out, run_id="shapley", system=name, backbone=None,   # use_llm=False, generate=False — 이 실행에는 LLM 이 없다
                 temperature=0.0, seed=0)
     t0 = time.perf_counter()
     for g in gold_rows:

@@ -204,6 +204,10 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
     # 1) 라우팅
     with tr.step("route", {"q": question}, kind="llm") as rec:
         r = router.route(question, use_llm=use_llm)
+        # kind 는 무엇이 실제로 돌았는지여야 한다. 라우터는 LLM 이 없거나 실패하면 규칙으로
+        # 폴백하는데, kind 를 진입 시점에 'llm' 으로 굳혀두면 같은 줄 안에서 via='rules',
+        # tokens 0/0 과 모순되는 로그가 남는다 — 실제로 남았다.
+        rec["kind"] = "llm" if r["via"] == "llm" else r["via"]
         rec["output"] = {"route": r["route"], "conf": r["conf"], "via": r["via"]}
         rec["tokens_in"], rec["tokens_out"] = r["tokens_in"], r["tokens_out"]
     st.route_pred, st.route_conf = r["route"], r["conf"]
