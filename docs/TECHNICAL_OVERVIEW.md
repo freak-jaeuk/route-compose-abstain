@@ -30,7 +30,7 @@ Router (5-way)      SQL │ DOCUMENT │ GRAPH │ COMPOSITE │ ABSTAIN  + conf
 Orchestrator        If COMPOSITE, decompose into sub-queries, decide tool call order, manage budget
   │
   ▼
-MCP Tool Layer      query_structured_data │ retrieve_documents │ query_knowledge_graph
+Tool Layer          query_structured_data │ retrieve_documents │ query_knowledge_graph
   │                 (each tool writes 1 trace JSONL line before and after execution)
   ▼
 Verifier            SQL executed OK? Document evidence sufficient? Graph path valid? Cross-source conflict?

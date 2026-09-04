@@ -25,8 +25,8 @@ verifies the evidence per route, and then emits one of `ANSWER` / `CLARIFY` / `A
 
 | Store | Scale | Source |
 |---|---|---|
-| Structured | 14,226 rows (68 diseases × 2015~2026 × 18 regions) | [KDCA Infectious Disease Portal](https://dportal.kdca.go.kr) |
-| Document | 202 chunks / 감염병예방법·시행령·시행규칙 (the Act, its Enforcement Decree and Enforcement Rules) | [Korean Law Information Center](https://www.law.go.kr) |
+| Structured | 15,360 rows (64 diseases × 2015~2026 × 20 regions), of which 600 are `-1` suppression sentinels | [KDCA Infectious Disease Portal](https://dportal.kdca.go.kr) |
+| Document | 202 chunks of 감염병예방법 (the Act). The Enforcement Decree and Rules are fetched too, but feed the graph rather than document retrieval | [Korean Law Information Center](https://www.law.go.kr) |
 | Graph | 285 nodes (213 articles · 68 diseases · 4 grades) · 260 edges, of which 125 are delegation | rule-based extraction from the statutes above (no LLM) |
 | Join hub | 67 matched: 98.5% of the 68 statistical types, 76.1% of the statute's 88 enumerated types | `data/disease_hub.csv` |
 
@@ -56,16 +56,68 @@ The LLM backbone switches between local and cloud through the `RCA_LLM_BASE` and
 
 ## Evaluation — does abstention prevent wrong answers?
 
-Same backbone, same retrieval, toggling only the abstention policy (60 items). Details: [eval/RESULTS.md](eval/RESULTS.md).
+Same backbone, same retrieval, same router; only the abstention policy is toggled.
+60 items (44 answerable + 16 unanswerable, 6 minimal-edit pairs). Every number here is
+read from [eval/RESULTS.md](eval/RESULTS.md), which is generated from the traces.
 
-| Condition | coverage | risk | selective acc | abstention R | AURC↓ |
-|---|---|---|---|---|---|
-| **abstention ON** | 0.600 | **0.167** | **0.778** | 0.625 | 0.175 |
-| abstention OFF | 1.000 | 0.267 | 0.667 | — | **0.142** |
+| Condition | coverage | risk | abstention P | abstention R | AUROC↑ | AURC↓ |
+|---|---|---|---|---|---|---|
+| **abstention ON** | 0.583 | **0.114** | 0.480 | **0.750** | 0.759 | 0.146 |
+| abstention OFF | 1.000 | 0.267 | — | — | **0.878** | **0.114** |
 
-Abstention lowers operating-point risk from **0.267 → 0.167** (difference −0.100, paired bootstrap 95% CI [−0.204, −0.004]).
-**But AURC actually gets worse** (0.142 → 0.175) — because the abstention triggers push 14 answerable queries into the low-confidence region.
-Reporting accuracy alone hides this half of the picture. False refusals are 14/24, mostly a limit of retrieval recall ([limitations](eval/RESULTS.md#honest-limitations)).
+Abstention lowers operating-point risk from **0.267 → 0.114**
+(paired bootstrap 95% CI [−0.264, −0.054], B=10,000; survives Holm correction over the
+7 difference tests reported, of which 4 survive).
+
+**It wins at the operating point and loses at ranking.** AUROC falls 0.878 → 0.759 and AURC
+gets worse (0.114 → 0.146): refusing truncates the execution that produces the ranking
+signal, so the logged confidence separates answerable from unanswerable queries *less* well.
+Reporting accuracy alone hides this half of the picture.
+
+Two results that cut against the system, both in [eval/RESULTS.md](eval/RESULTS.md):
+
+- **The shipped configuration is dominated.** The evidence gate alone answers 41 of 60 at
+  risk 0.098 — six more answers than the full five-gate policy, and *the same four* errors.
+  The other four gates refuse 6 further queries, all gold-answerable, and prevent none.
+- **A zero evidence count, read off the OFF condition alone, beats the policy.** It refuses
+  15 queries of which 12 are truly unanswerable — precision 0.800 against the policy's 0.480
+  at identical recall 0.750.
+
+False refusals are 13 of 25 abstentions. Root-cause classification
+([`eval/refusal_causes.py`](eval/refusal_causes.py)) finds the logged reason code names the
+actual cause for only 9 of the 13 — a reason code tells you which gate fired, not why the
+query reached that gate.
+
+## Which gate actually does the work?
+
+Five of the eight reason codes fire on this workload, so the full lattice is 2⁵ = 32
+configurations = 1,920 query executions — computed exactly, no sampling
+([`eval/shapley.py`](eval/shapley.py), traces in `eval/runs/shap5_*.jsonl`). The other three
+codes were enabled in all 32 reruns and fired in none, so they are dummy players with φ = 0.
+
+All columns give the effect on risk of **enabling** the trigger; negative = lowers risk.
+
+| Trigger | Leave-one-out | **Shapley φ** |
+|---|---|---|
+| evidence gate | +0.014 | **−0.074** |
+| router confidence | +0.012 | −0.036 |
+| schema-range check | 0.000 | −0.032 |
+| privacy screen | 0.000 | −0.015 |
+| graph path check | 0.000 | +0.004 |
+| **Σ** | +0.026 | **−0.152** |
+
+Efficiency holds: Σφ = v(N) − v(∅) = 0.114 − 0.267 = −0.152.
+
+**Leave-one-out reports exactly zero for three gates, and the wrong sign for the other two.**
+Removing a trigger does not stop the query from being abstained; it only changes *which* gate
+catches it. Drop `PRIVACY_RESTRICTED` and all of its items fall through to
+`LOW_ROUTER_CONFIDENCE`; drop `OUT_OF_SCHEMA` and they fall through to
+`INSUFFICIENT_EVIDENCE`. The answered sets come back byte-identical, which forces LOO = 0
+exactly. Abstention triggers **cascade**, so one-at-a-time ablation measures a contribution
+only when nothing downstream catches the query.
+
+The evidence gate carries **48% of the total risk reduction** (φ = −0.074) while
+leave-one-out gives it the opposite sign (+0.014).
 
 ## Documentation
 

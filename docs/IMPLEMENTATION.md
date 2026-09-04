@@ -2,7 +2,7 @@
 
 This document covers **only what actually runs in the repository today**. For design intent see [ARCHITECTURE_v1.md](../ARCHITECTURE_v1.md); for a technical overview see [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md).
 
-- **about 2,550 lines** of Python (`src/rca` + `scripts` + `eval`)
+- **about 9,300 lines** of Python (`src/rca` 1,532 · `scripts` 873 · `eval` 6,930 — the evaluation code is 74% of the repository)
 - Domain: **infectious disease** (KDCA incidence statistics + 감염병예방법 (the Infectious Disease Control and Prevention Act) + a rule-extracted knowledge graph)
 - Three stores, three agents, the orchestrator, the LLM, and FastAPI all run on real data
 

@@ -3,6 +3,13 @@
 This document covers what changed from v1 and **the two protocols that must be fixed before data construction**.
 The system design lives in [ARCHITECTURE_v1.md](../ARCHITECTURE_v1.md) and is not repeated here.
 
+> **Status: planned, and one protocol was not run.** The two-annotator labelling with Cohen's κ
+> (§3.2) requires a second annotator this project does not have. What shipped instead is a
+> rule-based re-derivation of the gold labels from the raw sources
+> (`eval/gold_rederive.py`, agreement 58/60), which is a weaker substitute and is reported as
+> such in the paper's Limitations. Read §3.2 as design intent, not as a description of the
+> evaluation set in `eval/qa/gold.jsonl`.
+
 ---
 
 ## 1. Title

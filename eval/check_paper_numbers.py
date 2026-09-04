@@ -207,6 +207,37 @@ def main():
             eq("구 뷰와 완전 일치하는 연도", same, [str(y) for y in range(2015, 2024)])
             eq("구 뷰 2025 전국이 전부 0", {o[k] for k in o if k[1] == "2025"}, {0})
 
+    # README 와 IMPLEMENTATION.md — 저장소의 첫 화면이다. 여기가 조용히 낡는 것이
+    # 이 저장소에서 실제로 벌어진 일이다: EDW 재구축 뒤 README 만 넉 달 전 수치를
+    # 그대로 들고 있었고, 아무 검사도 그걸 잡지 않았다. 이제 잡는다.
+    rd = (E.parent / "README.md").read_text(encoding="utf-8")
+    for want in ("0.583", "0.114", "0.267", "0.750", "0.759", "0.878", "0.146",
+                 "0.480", "0.098", "15,360", "64 diseases", "20 regions",
+                 "44 answerable + 16 unanswerable", "13 of 25", "9 of the 13",
+                 "\u22120.074", "+0.014", "\u22120.152"):
+        if want not in rd:
+            fails.append(f"README 에 {want!r} 가 없다 — 산출물이 움직였는데 README 가 안 따라왔다")
+    # 낡은 값은 문자열이 아니라 '구조화 스토어 줄' 안에서만 찾는다 -- "68 diseases" 는
+    # 그래프 노드 줄에도 나오고 거기서는 맞는 수다.
+    store_row = next((l for l in rd.splitlines() if l.startswith("| Structured")), "")
+    for stale in ("14,226", "68 diseases", "18 regions"):
+        if stale in store_row:
+            fails.append(f"README 구조화 스토어 줄에 낡은 값 {stale!r} 이 남아 있다")
+    for stale in ("0.600", "0.167", "0.625", "0.175", "14/24"):
+        if stale in rd:
+            fails.append(f"README 에 낡은 값 {stale!r} 이 남아 있다")
+    impl = (E.parent / "docs/IMPLEMENTATION.md").read_text(encoding="utf-8")
+    eq("IMPL gold 분할", f"{N_ANS} answerable + {N_UNANS} unanswerable" in impl, True)
+    if "2,550 lines" in impl:
+        fails.append("IMPLEMENTATION.md 가 아직 2,550 lines 라고 말한다")
+
+    # MCP 는 구현돼 있지 않다. 문서가 구현된 것처럼 말하면 안 된다.
+    if list((E.parent / "src").rglob("*mcp*")):
+        fails.append("src 에 mcp 파일이 생겼다 — 문서의 'not shipped' 를 갱신할 것")
+    for f in ("ARCHITECTURE_v1.md", "docs/TECHNICAL_OVERVIEW.md"):
+        if "MCP Tool Layer" in (E.parent / f).read_text(encoding="utf-8"):
+            fails.append(f"{f} 가 MCP 를 구현된 계층으로 표기한다")
+
     # App. E: stress set 이 6개 stratum 은 설계대로(41/41), 6개는 깨진다(13/63).
     conf = json.load(open(E / "confirmation_summary.json"))
     eq("stress set n", conf["n"], 100)

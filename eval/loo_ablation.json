@@ -1,9 +1,9 @@
 {
  "base": {
   "n": 60,
-  "coverage": 0.5666666666666667,
-  "risk": 0.11764705882352941,
-  "answered": 34
+  "coverage": 0.5833333333333334,
+  "risk": 0.11428571428571428,
+  "answered": 35
  },
  "triggers": [
   {
@@ -11,44 +11,44 @@
    "trigger": "evidence gate",
    "n": 60,
    "coverage": 0.6666666666666666,
-   "risk": 0.125,
+   "risk": 0.1,
    "answered": 40,
-   "delta_risk_measured": 0.00735294117647059,
-   "delta_risk_estimated": 0.028694404591104727,
-   "estimate_error": 0.021341463414634138
+   "delta_risk_measured": -0.014285714285714277,
+   "delta_risk_estimated": 0.007665505226480837,
+   "estimate_error": 0.021951219512195114
   },
   {
    "reason": "PRIVACY_RESTRICTED",
    "trigger": "privacy screen",
    "n": 60,
-   "coverage": 0.5666666666666667,
-   "risk": 0.11764705882352941,
-   "answered": 34,
+   "coverage": 0.5833333333333334,
+   "risk": 0.11428571428571428,
+   "answered": 35,
    "delta_risk_measured": 0.0,
-   "delta_risk_estimated": 0.0823529411764706,
-   "estimate_error": 0.0823529411764706
+   "delta_risk_estimated": 0.08083623693379792,
+   "estimate_error": 0.08083623693379792
   },
   {
    "reason": "OUT_OF_SCHEMA",
    "trigger": "schema-range check",
    "n": 60,
-   "coverage": 0.5666666666666667,
-   "risk": 0.11764705882352941,
-   "answered": 34,
+   "coverage": 0.5833333333333334,
+   "risk": 0.11428571428571428,
+   "answered": 35,
    "delta_risk_measured": 0.0,
-   "delta_risk_estimated": 0.07154213036565979,
-   "estimate_error": 0.07154213036565979
+   "delta_risk_estimated": 0.06992481203007518,
+   "estimate_error": 0.06992481203007518
   },
   {
    "reason": "GRAPH_PATH_NOT_FOUND",
    "trigger": "graph path check",
    "n": 60,
-   "coverage": 0.5666666666666667,
-   "risk": 0.11764705882352941,
-   "answered": 34,
+   "coverage": 0.5833333333333334,
+   "risk": 0.11428571428571428,
+   "answered": 35,
    "delta_risk_measured": 0.0,
-   "delta_risk_estimated": -0.006535947712418305,
-   "estimate_error": -0.006535947712418305
+   "delta_risk_estimated": -0.006177606177606168,
+   "estimate_error": -0.006177606177606168
   }
  ]
 }

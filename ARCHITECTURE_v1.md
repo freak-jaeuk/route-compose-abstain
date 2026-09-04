@@ -33,7 +33,7 @@ flowchart TD
     R -->|COMPOSITE| ORC
     R -->|ABSTAIN| POL
 
-    subgraph MCP[MCP Tool Layer]
+    subgraph MCP[Tool Layer — MCP contract, server v0.2]
         T0[inspect_schema]
         T1[query_structured_data]
         T2[retrieve_documents]
@@ -181,7 +181,11 @@ Queries the templates cannot handle fall back to free-form generation, but **the
 
 ---
 
-## 6. MCP Tool Layer
+## 6. Tool Layer (MCP contract — schemas defined, server not shipped)
+
+The tools below are defined as a fixed input/output contract in MCP schema form. As of v0.1
+the orchestrator calls them in-process; the MCP server that would expose the same contract to
+external clients is v0.2 and is **not implemented** (see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) §1).
 
 MCP is not a research contribution; it is a means of **standardizing the tool interface**. The orchestrator, the ReAct baseline, and external clients all see the same 5 tools.
 
@@ -430,14 +434,14 @@ route-compose-abstain/
 │   ├── orchestrator.py            # state machine + budget
 │   ├── router/{rules,encoder,llm,oracle}.py
 │   ├── tools/{schema,sql,docs,graph,verify}.py
-│   ├── mcp_server.py              # exposes the 5 tools
+│   ├── mcp_server.py              # exposes the 5 tools      ← v0.2, not shipped
 │   ├── policy.py                  # ANSWER / CLARIFY / ABSTAIN
 │   ├── demo.py                    # stub tool wiring check   ← works
 │   └── api.py                     # FastAPI demo
 ├── data/
 │   ├── raw/ structured/ docs/ graph/
 ├── eval/
-│   ├── qa/                        # gold JSONL (2 annotators + κ)  ← demo_gold.jsonl, 8 items
+│   ├── qa/                        # gold JSONL (single author; κ protocol not run)
 │   ├── runs/                      # trace JSONL
 │   ├── analyze.py                 # trace → metric tables/figures  ← works
 │   └── RESULTS.md
@@ -461,7 +465,7 @@ The Dockerfile + 3-service compose in `deploy/` satisfy the container operations
 
 | # | Issue | When addressed |
 |---|---|---|
-| O1 | finalize the 2-annotator protocol for route labels + κ measurement | **before** data construction (mandatory) |
+| O1 | ~~finalize the 2-annotator protocol for route labels + κ measurement~~ — not run: single author. Replaced by rule-based re-derivation (`eval/gold_rederive.py`, agreement 58/60) | superseded |
 | O2 | finalize the generation rules for contrastive unanswerables | **before** data construction (mandatory) |
 | O3 | knowledge graph construction method (rules / LLM extraction / manual) and the triple sample audit procedure | Step 1 |
 | O4 | select the judge for Faithfulness and Evidence Coverage + measure human agreement (n≥100) | Step 3 |
