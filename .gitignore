@@ -38,3 +38,6 @@ paper/
 
 # 평가 trace는 논문 재현에 필요하므로 추적한다(논문이 공개를 명시함, 수백 KB)
 !eval/runs/*.jsonl
+
+# ICLR 초고 — double-blind 심사 중이다. 공개 저장소에 올리지 않는다.
+paper-iclr27/

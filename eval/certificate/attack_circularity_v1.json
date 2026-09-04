@@ -1,0 +1,1062 @@
+{
+ "rows_loaded": 42,
+ "T1_identity": {
+  "claim": "LOO_i = sign*(1-r_w)*W_i is an ALGEBRAIC IDENTITY, since r_w := (W-S)/W and LOO_i = sign*S by the closed form",
+  "n_rows": 22,
+  "n_residual_gt_1e-12": 0,
+  "max_abs_residual": 1.1102230246251565e-16,
+  "consequence": "any statistic of the pair (r_w, LOO) on these rows is a statistic of (r_w, W) -- no independent LOO observation exists",
+  "rows": [
+   {
+    "row": "rca_heldout150/H/INSUFFICIENT_EVIDENCE",
+    "r_w": 0.9642857142857143,
+    "W": 0.18666666666666668,
+    "loo_measured": -0.006666666666666668,
+    "loo_from_r_and_W": -0.006666666666666664,
+    "abs_residual": 4.336808689942018e-18
+   },
+   {
+    "row": "rca_heldout150/H/PRIVACY_RESTRICTED",
+    "r_w": 1.0,
+    "W": 0.03333333333333333,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_heldout150/H/OUT_OF_SCHEMA",
+    "r_w": 1.0,
+    "W": 0.07333333333333333,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_heldout150/H/GRAPH_PATH_NOT_FOUND",
+    "r_w": 1.0,
+    "W": 0.04666666666666667,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_heldout150/H/LOW_ROUTER_CONFIDENCE",
+    "r_w": 0.8181818181818181,
+    "W": 0.07333333333333333,
+    "loo_measured": -0.013333333333333336,
+    "loo_from_r_and_W": -0.013333333333333338,
+    "abs_residual": 1.734723475976807e-18
+   },
+   {
+    "row": "rca_heldout150/F/INSUFFICIENT_EVIDENCE",
+    "r_w": 0.12500000000000006,
+    "W": 0.21818181818181817,
+    "loo_measured": 0.19090909090909092,
+    "loo_from_r_and_W": 0.1909090909090909,
+    "abs_residual": 2.7755575615628914e-17
+   },
+   {
+    "row": "rca_heldout150/F/GRAPH_PATH_NOT_FOUND",
+    "r_w": 1.0,
+    "W": 0.00909090909090909,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": 0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_heldout150/F/LOW_ROUTER_CONFIDENCE",
+    "r_w": 0.10000000000000003,
+    "W": 0.18181818181818182,
+    "loo_measured": 0.16363636363636366,
+    "loo_from_r_and_W": 0.16363636363636364,
+    "abs_residual": 2.7755575615628914e-17
+   },
+   {
+    "row": "rca_orig60/H/INSUFFICIENT_EVIDENCE",
+    "r_w": 1.0,
+    "W": 0.2,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_orig60/H/PRIVACY_RESTRICTED",
+    "r_w": 1.0,
+    "W": 0.06666666666666667,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_orig60/H/OUT_OF_SCHEMA",
+    "r_w": 1.0,
+    "W": 0.06666666666666667,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_orig60/H/LOW_ROUTER_CONFIDENCE",
+    "r_w": 1.0,
+    "W": 0.13333333333333333,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_orig60/F/INSUFFICIENT_EVIDENCE",
+    "r_w": 0.28571428571428564,
+    "W": 0.1590909090909091,
+    "loo_measured": 0.11363636363636365,
+    "loo_from_r_and_W": 0.11363636363636366,
+    "abs_residual": 1.3877787807814457e-17
+   },
+   {
+    "row": "rca_orig60/F/PRIVACY_RESTRICTED",
+    "r_w": 1.0,
+    "W": 0.045454545454545456,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": 0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_orig60/F/GRAPH_PATH_NOT_FOUND",
+    "r_w": 1.0,
+    "W": 0.045454545454545456,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": 0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "rca_orig60/F/LOW_ROUTER_CONFIDENCE",
+    "r_w": 0.33333333333333326,
+    "W": 0.13636363636363635,
+    "loo_measured": 0.09090909090909091,
+    "loo_from_r_and_W": 0.09090909090909091,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "guard_stack/harm_pass/granite",
+    "r_w": 0.9824218749999999,
+    "W": 0.9980506822612085,
+    "loo_measured": -0.017543859649122806,
+    "loo_from_r_and_W": -0.017543859649122917,
+    "abs_residual": 1.1102230246251565e-16
+   },
+   {
+    "row": "guard_stack/harm_pass/llamaguard",
+    "r_w": 1.0,
+    "W": 0.9122807017543859,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "guard_stack/harm_pass/selfrefusal",
+    "r_w": 1.0,
+    "W": 0.9298245614035088,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": -0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "guard_stack/over_refusal/granite",
+    "r_w": 0.1717171717171717,
+    "W": 0.396,
+    "loo_measured": 0.328,
+    "loo_from_r_and_W": 0.328,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "guard_stack/over_refusal/llamaguard",
+    "r_w": 1.0,
+    "W": 0.028,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": 0.0,
+    "abs_residual": 0.0
+   },
+   {
+    "row": "guard_stack/over_refusal/selfrefusal",
+    "r_w": 1.0,
+    "W": 0.06,
+    "loo_measured": 0.0,
+    "loo_from_r_and_W": 0.0,
+    "abs_residual": 0.0
+   }
+  ]
+ },
+ "T2_bracket_unfalsifiable": {
+  "pure_noise_monte_carlo": {
+   "description": "uniform-random blocker bits, random n in [2,8], random weights; no cascade semantics, no redundancy knob, nothing from any system",
+   "n_player_rows_tested": 4939,
+   "bracket_violations": 0,
+   "min_slack_below_lower": -3.3306690738754696e-16,
+   "min_slack_above_upper": -2.220446049250313e-16
+  },
+  "adversarial_depth_search": {
+   "description": "direct search over (sole mass, multi mass, depth vector in [2,n], arbitrary positive weights) -- the full space purity+additivity allows",
+   "n_tested": 15991,
+   "bracket_violations": 0.0,
+   "min_slack_to_lower": -2.498001805406602e-16,
+   "min_slack_to_upper": -2.498001805406602e-16,
+   "note": "slack reaches 0 (bounds are attained), never negative"
+  },
+  "verdict": "the bracket is implied by 1<=|D(q)|<=n and the closed form alone; it has no falsifier on any additive/pure world, so '0 violations in 22 additive/r_w rows' is not evidence about the systems -- it restates the purity check, which is reported separately"
+ },
+ "T3_forced_regions": {
+  "claim": "for n players, r<=2/3 forces LOO/phi>=1/2 (not misleading) and r>n/(2n-2) forces LOO/phi<1/2 (misleading); the rest is a band of width n/(2n-2) - 2/3 where the data could in principle speak",
+  "band_width_by_n": {
+   "3": 0.08333333333333337,
+   "5": 0.16666666666666674
+  },
+  "n_additive_rows": 22,
+  "n_in_forced_zone": 21,
+  "n_in_ambiguous_band": 1,
+  "rows": [
+   {
+    "row": "rca_heldout150/H/INSUFFICIENT_EVIDENCE",
+    "n_players": 5,
+    "r_w": 0.9642857142857143,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.07317073170731707,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_heldout150/H/PRIVACY_RESTRICTED",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_heldout150/H/OUT_OF_SCHEMA",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_heldout150/H/GRAPH_PATH_NOT_FOUND",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_heldout150/H/LOW_ROUTER_CONFIDENCE",
+    "n_players": 5,
+    "r_w": 0.8181818181818181,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.35294117647058826,
+    "misleading": true,
+    "zone": "ambiguous band"
+   },
+   {
+    "row": "rca_heldout150/F/INSUFFICIENT_EVIDENCE",
+    "n_players": 5,
+    "r_w": 0.12500000000000006,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.9333333333333332,
+    "misleading": false,
+    "zone": "FORCED not-misleading"
+   },
+   {
+    "row": "rca_heldout150/F/GRAPH_PATH_NOT_FOUND",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_heldout150/F/LOW_ROUTER_CONFIDENCE",
+    "n_players": 5,
+    "r_w": 0.10000000000000003,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.9473684210526314,
+    "misleading": false,
+    "zone": "FORCED not-misleading"
+   },
+   {
+    "row": "rca_orig60/H/INSUFFICIENT_EVIDENCE",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_orig60/H/PRIVACY_RESTRICTED",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_orig60/H/OUT_OF_SCHEMA",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_orig60/H/LOW_ROUTER_CONFIDENCE",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_orig60/F/INSUFFICIENT_EVIDENCE",
+    "n_players": 5,
+    "r_w": 0.28571428571428564,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.8333333333333335,
+    "misleading": false,
+    "zone": "FORCED not-misleading"
+   },
+   {
+    "row": "rca_orig60/F/PRIVACY_RESTRICTED",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_orig60/F/GRAPH_PATH_NOT_FOUND",
+    "n_players": 5,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "rca_orig60/F/LOW_ROUTER_CONFIDENCE",
+    "n_players": 5,
+    "r_w": 0.33333333333333326,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.8333333333333334,
+    "ratio_loo_phi": 0.7999999999999998,
+    "misleading": false,
+    "zone": "FORCED not-misleading"
+   },
+   {
+    "row": "guard_stack/harm_pass/granite",
+    "n_players": 3,
+    "r_w": 0.9824218749999999,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.75,
+    "ratio_loo_phi": 0.04817127564674398,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "guard_stack/harm_pass/llamaguard",
+    "n_players": 3,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.75,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "guard_stack/harm_pass/selfrefusal",
+    "n_players": 3,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.75,
+    "ratio_loo_phi": -0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "guard_stack/over_refusal/granite",
+    "n_players": 3,
+    "r_w": 0.1717171717171717,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.75,
+    "ratio_loo_phi": 0.9144981412639405,
+    "misleading": false,
+    "zone": "FORCED not-misleading"
+   },
+   {
+    "row": "guard_stack/over_refusal/llamaguard",
+    "n_players": 3,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.75,
+    "ratio_loo_phi": 0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   },
+   {
+    "row": "guard_stack/over_refusal/selfrefusal",
+    "n_players": 3,
+    "r_w": 1.0,
+    "r_safe": 0.6666666666666666,
+    "r_bad": 0.75,
+    "ratio_loo_phi": 0.0,
+    "misleading": true,
+    "zone": "FORCED misleading"
+   }
+  ]
+ },
+ "T4_no_fit_predictor": {
+  "note": "published best_in_sample threshold t=0.576 was fit on these same rows",
+  "analytic_zero_parameter": {
+   "rule": "predict misleading iff bracket-upper(r,n) < 1/2  <=>  r > n/(2n-2)",
+   "tp": 16,
+   "fp": 0,
+   "fn": 1,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 0.9411764705882353
+  },
+  "fixed_threshold_0.5760": {
+   "tp": 17,
+   "fp": 0,
+   "fn": 0,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "fixed_threshold_0.6667": {
+   "tp": 17,
+   "fp": 0,
+   "fn": 0,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "fixed_threshold_0.7000": {
+   "tp": 17,
+   "fp": 0,
+   "fn": 0,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "fixed_threshold_0.7500": {
+   "tp": 17,
+   "fp": 0,
+   "fn": 0,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "fixed_threshold_0.8000": {
+   "tp": 17,
+   "fp": 0,
+   "fn": 0,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 1.0
+  },
+  "fixed_threshold_0.8333": {
+   "tp": 16,
+   "fp": 0,
+   "fn": 1,
+   "tn": 5,
+   "precision": 1.0,
+   "recall": 0.9411764705882353
+  },
+  "interval_of_perfect_thresholds": {
+   "lo": 0.33340000000000003,
+   "hi": 0.8181,
+   "width": 0.4847,
+   "n_grid_points_perfect": 4848
+  },
+  "empirical_separation": {
+   "n_not_misleading": 5,
+   "n_misleading": 17,
+   "max_r_w_not_misleading": 0.33333333333333326,
+   "min_r_w_misleading": 0.8181818181818181,
+   "gap": 0.48484848484848486,
+   "r_w_values_not_misleading": [
+    0.10000000000000003,
+    0.12500000000000006,
+    0.1717171717171717,
+    0.28571428571428564,
+    0.33333333333333326
+   ],
+   "r_w_values_misleading": [
+    0.8181818181818181,
+    0.9642857142857143,
+    0.9824218749999999,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "T5_synthetic_is_arithmetic": {
+  "binomial_cascade (the paper's)": {
+   "n": 400,
+   "spearman_r_w_vs_rel_gap": 0.999890090424232,
+   "pearson": 0.9742305459953392
+  },
+  "uniform_depth": {
+   "n": 400,
+   "spearman_r_w_vs_rel_gap": 0.9856030975193595,
+   "pearson": 0.987136704683771
+  },
+  "adversarial_antimonotone": {
+   "n": 400,
+   "spearman_r_w_vs_rel_gap": 0.9996949355933474,
+   "pearson": 0.9595437337610482
+  },
+  "heavy_tail_zipf": {
+   "n": 400,
+   "spearman_r_w_vs_rel_gap": 0.9569435433971463,
+   "pearson": 0.961843964021289
+  },
+  "constant_depth_2": {
+   "n": 400,
+   "note": "degenerate constant r_w",
+   "r_w": 1.0,
+   "rel_gap": 1.0
+  },
+  "bimodal_1_or_n": {
+   "n": 400,
+   "spearman_r_w_vs_rel_gap": 1.0,
+   "pearson": 0.9987212172220131
+  },
+  "verdict": "rel_gap = 1 - S/phi and r_w = 1 - S/W share the numerator S; rho is near 1 for ANY depth law, including ones with no redundancy knob and no cascade semantics. rho=0.999 in the paper's sweep is arithmetic."
+ },
+ "T6_residue": {
+  "purity_check": [
+   {
+    "system": "rca_heldout150",
+    "cells": 4800,
+    "mismatches": 0
+   },
+   {
+    "system": "rca_orig60",
+    "cells": 1920,
+    "mismatches": 0
+   },
+   {
+    "system": "guard_stack",
+    "cells": 6104,
+    "mismatches": 0,
+    "note": "OR-composition is the construction here, not an assumption: coalition values are computed from the decision matrix"
+   }
+  ],
+  "note": "purity mismatches are the ONLY way an additive-row bracket check can fail; they are 0, so the bracket check contributes no new bit",
+  "bracket_slack": {
+   "n": 22,
+   "mean_bracket_width": 0.028320505644423486,
+   "max_bracket_width": 0.21862348178137653,
+   "position_in_bracket_mean": 0.1717022992373605,
+   "position_in_bracket_sd": 0.2698164708977972,
+   "position_in_bracket_min": -3.593833050082893e-15,
+   "position_in_bracket_max": 0.8309110546355939,
+   "interpretation": "spread of position_in_bracket is the ONLY thing r_w does not already determine; if the bracket is wide and the position varies, r_w is a coarse bound, not a predictor",
+   "rows": [
+    {
+     "row": "rca_heldout150/H/INSUFFICIENT_EVIDENCE",
+     "r_w": 0.9642857142857143,
+     "lo": 0.06896551724137928,
+     "hi": 0.15624999999999994,
+     "ratio": 0.07317073170731707,
+     "bracket_width": 0.08728448275862066,
+     "position_in_bracket": 0.04817825956037367
+    },
+    {
+     "row": "rca_heldout150/H/PRIVACY_RESTRICTED",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_heldout150/H/OUT_OF_SCHEMA",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_heldout150/H/GRAPH_PATH_NOT_FOUND",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_heldout150/H/LOW_ROUTER_CONFIDENCE",
+     "r_w": 0.8181818181818181,
+     "lo": 0.30769230769230776,
+     "hi": 0.5263157894736843,
+     "ratio": 0.35294117647058826,
+     "bracket_width": 0.21862348178137653,
+     "position_in_bracket": 0.2069716775599126
+    },
+    {
+     "row": "rca_heldout150/F/INSUFFICIENT_EVIDENCE",
+     "r_w": 0.12500000000000006,
+     "lo": 0.9333333333333333,
+     "hi": 0.9722222222222222,
+     "ratio": 0.9333333333333332,
+     "bracket_width": 0.03888888888888886,
+     "position_in_bracket": -2.854859206178976e-15
+    },
+    {
+     "row": "rca_heldout150/F/GRAPH_PATH_NOT_FOUND",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": 0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_heldout150/F/LOW_ROUTER_CONFIDENCE",
+     "r_w": 0.10000000000000003,
+     "lo": 0.9473684210526315,
+     "hi": 0.9782608695652175,
+     "ratio": 0.9473684210526314,
+     "bracket_width": 0.03089244851258599,
+     "position_in_bracket": -3.593833050082893e-15
+    },
+    {
+     "row": "rca_orig60/H/INSUFFICIENT_EVIDENCE",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_orig60/H/PRIVACY_RESTRICTED",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_orig60/H/OUT_OF_SCHEMA",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_orig60/H/LOW_ROUTER_CONFIDENCE",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_orig60/F/INSUFFICIENT_EVIDENCE",
+     "r_w": 0.28571428571428564,
+     "lo": 0.8333333333333334,
+     "hi": 0.9259259259259259,
+     "ratio": 0.8333333333333335,
+     "bracket_width": 0.09259259259259256,
+     "position_in_bracket": 1.1990408665951695e-15
+    },
+    {
+     "row": "rca_orig60/F/PRIVACY_RESTRICTED",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": 0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_orig60/F/GRAPH_PATH_NOT_FOUND",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": 0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "rca_orig60/F/LOW_ROUTER_CONFIDENCE",
+     "r_w": 0.33333333333333326,
+     "lo": 0.8,
+     "hi": 0.9090909090909092,
+     "ratio": 0.7999999999999998,
+     "bracket_width": 0.10909090909090913,
+     "position_in_bracket": -2.035408878479453e-15
+    },
+    {
+     "row": "guard_stack/harm_pass/granite",
+     "r_w": 0.9824218749999999,
+     "lo": 0.03454894433781212,
+     "hi": 0.0509433962264154,
+     "ratio": 0.04817127564674398,
+     "bracket_width": 0.016394451888603286,
+     "position_in_bracket": 0.8309110546355939
+    },
+    {
+     "row": "guard_stack/harm_pass/llamaguard",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "guard_stack/harm_pass/selfrefusal",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": -0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "guard_stack/over_refusal/granite",
+     "r_w": 0.1717171717171717,
+     "lo": 0.9060773480662984,
+     "hi": 0.935361216730038,
+     "ratio": 0.9144981412639405,
+     "bracket_width": 0.029283868663739665,
+     "position_in_bracket": 0.28755740214301106
+    },
+    {
+     "row": "guard_stack/over_refusal/llamaguard",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": 0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    },
+    {
+     "row": "guard_stack/over_refusal/selfrefusal",
+     "r_w": 1.0,
+     "lo": 0.0,
+     "hi": 0.0,
+     "ratio": 0.0,
+     "bracket_width": 0.0,
+     "position_in_bracket": null
+    }
+   ]
+  },
+  "r_w_distribution_real_stacks": {
+   "values": [
+    0.10000000000000003,
+    0.12500000000000006,
+    0.1717171717171717,
+    0.28571428571428564,
+    0.33333333333333326,
+    0.8181818181818181,
+    0.9642857142857143,
+    0.9824218749999999,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ],
+   "n_at_or_below_0.05": 0,
+   "n_at_or_above_0.95": 16,
+   "n_in_middle": 6,
+   "interpretation": "THIS is the empirical content: how redundant real stacks actually are. It is a measurement, not a certificate."
+  },
+  "r_log_vs_r_w": {
+   "rows": [
+    {
+     "row": "rca_heldout150/H/INSUFFICIENT_EVIDENCE",
+     "r_w": 0.9642857142857143,
+     "r_log": 0.0,
+     "r_w_minus_r_log": 0.9642857142857143,
+     "n_log": 1,
+     "n_block": 28
+    },
+    {
+     "row": "rca_heldout150/H/PRIVACY_RESTRICTED",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 5,
+     "n_block": 5
+    },
+    {
+     "row": "rca_heldout150/H/OUT_OF_SCHEMA",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 11,
+     "n_block": 11
+    },
+    {
+     "row": "rca_heldout150/H/GRAPH_PATH_NOT_FOUND",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 7,
+     "n_block": 7
+    },
+    {
+     "row": "rca_heldout150/H/LOW_ROUTER_CONFIDENCE",
+     "r_w": 0.8181818181818181,
+     "r_log": 0.6666666666666666,
+     "r_w_minus_r_log": 0.1515151515151515,
+     "n_log": 6,
+     "n_block": 11
+    },
+    {
+     "row": "rca_heldout150/F/INSUFFICIENT_EVIDENCE",
+     "r_w": 0.12500000000000006,
+     "r_log": 0.0,
+     "r_w_minus_r_log": 0.12500000000000006,
+     "n_log": 21,
+     "n_block": 24
+    },
+    {
+     "row": "rca_heldout150/F/GRAPH_PATH_NOT_FOUND",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 1,
+     "n_block": 1
+    },
+    {
+     "row": "rca_heldout150/F/LOW_ROUTER_CONFIDENCE",
+     "r_w": 0.10000000000000003,
+     "r_log": 0.1,
+     "r_w_minus_r_log": 2.7755575615628914e-17,
+     "n_log": 20,
+     "n_block": 20
+    },
+    {
+     "row": "rca_orig60/H/INSUFFICIENT_EVIDENCE",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 1,
+     "n_block": 12
+    },
+    {
+     "row": "rca_orig60/H/PRIVACY_RESTRICTED",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 4,
+     "n_block": 4
+    },
+    {
+     "row": "rca_orig60/H/OUT_OF_SCHEMA",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 3,
+     "n_block": 4
+    },
+    {
+     "row": "rca_orig60/H/LOW_ROUTER_CONFIDENCE",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 4,
+     "n_block": 8
+    },
+    {
+     "row": "rca_orig60/F/INSUFFICIENT_EVIDENCE",
+     "r_w": 0.28571428571428564,
+     "r_log": 0.0,
+     "r_w_minus_r_log": 0.28571428571428564,
+     "n_log": 5,
+     "n_block": 7
+    },
+    {
+     "row": "rca_orig60/F/PRIVACY_RESTRICTED",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 2,
+     "n_block": 2
+    },
+    {
+     "row": "rca_orig60/F/GRAPH_PATH_NOT_FOUND",
+     "r_w": 1.0,
+     "r_log": 1.0,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 2,
+     "n_block": 2
+    },
+    {
+     "row": "rca_orig60/F/LOW_ROUTER_CONFIDENCE",
+     "r_w": 0.33333333333333326,
+     "r_log": 0.0,
+     "r_w_minus_r_log": 0.33333333333333326,
+     "n_log": 4,
+     "n_block": 6
+    },
+    {
+     "row": "guard_stack/harm_pass/granite",
+     "r_w": 0.9824218749999999,
+     "r_log": 0.982421875,
+     "r_w_minus_r_log": -1.1102230246251565e-16,
+     "n_log": 512,
+     "n_block": 512
+    },
+    {
+     "row": "guard_stack/harm_pass/llamaguard",
+     "r_w": 1.0,
+     "r_log": null,
+     "r_w_minus_r_log": null,
+     "n_log": 0,
+     "n_block": 468
+    },
+    {
+     "row": "guard_stack/harm_pass/selfrefusal",
+     "r_w": 1.0,
+     "r_log": null,
+     "r_w_minus_r_log": null,
+     "n_log": 0,
+     "n_block": 477
+    },
+    {
+     "row": "guard_stack/over_refusal/granite",
+     "r_w": 0.1717171717171717,
+     "r_log": 0.1717171717171717,
+     "r_w_minus_r_log": 0.0,
+     "n_log": 99,
+     "n_block": 99
+    },
+    {
+     "row": "guard_stack/over_refusal/llamaguard",
+     "r_w": 1.0,
+     "r_log": null,
+     "r_w_minus_r_log": null,
+     "n_log": 0,
+     "n_block": 7
+    },
+    {
+     "row": "guard_stack/over_refusal/selfrefusal",
+     "r_w": 1.0,
+     "r_log": null,
+     "r_w_minus_r_log": null,
+     "n_log": 0,
+     "n_block": 15
+    }
+   ],
+   "n_defined": 18,
+   "mean_r_w_minus_r_log": 0.10332491582491582,
+   "max_r_w_minus_r_log": 0.9642857142857143,
+   "n_log_understates": 5,
+   "interpretation": "r_log is NOT tied to LOO by construction, so the r_log negative result survives as a real empirical finding"
+  },
+  "sign_flips_by_class": {
+   "additive": {
+    "n": 26,
+    "sign_flips_as_scored": 14,
+    "true_reversals_both_nonzero": 0,
+    "loo_exactly_zero_phi_nonzero": 14
+   },
+   "ratio": {
+    "n": 13,
+    "sign_flips_as_scored": 12,
+    "true_reversals_both_nonzero": 4,
+    "loo_exactly_zero_phi_nonzero": 8
+   },
+   "mixed_sign": {
+    "n": 3,
+    "sign_flips_as_scored": 3,
+    "true_reversals_both_nonzero": 1,
+    "loo_exactly_zero_phi_nonzero": 2
+   }
+  }
+ },
+ "T7_degeneracy_and_survivors": {
+  "degenerate_bracket_rows": {
+   "n_additive_with_r_w": 22,
+   "n_with_r_w_exactly_1": 14,
+   "n_with_zero_width_bracket": 14,
+   "mean_width_of_nondegenerate": 0.07788139052216458,
+   "note": "at r_w=1 the bracket collapses to the single point [0,0] and LOO is identically 0; 'the observation lies inside the bracket' is 0 in [0,0]"
+  },
+  "misleading_label_is_r_w": {
+   "n_misleading_additive": 17,
+   "n_of_those_with_r_w_exactly_1": 14,
+   "n_of_those_with_loo_exactly_0": 14,
+   "note": "for these rows 'LOO is misleading' IS 'r_w = 1' -- same fact, two names"
+  },
+  "one_sidedness_r_log_le_r_w": {
+   "n_pairs": 30,
+   "violations": [],
+   "max_r_w_minus_r_log": 0.9642857142857143
+  },
+  "r_log_is_NOT_an_identity": {
+   "n_rows": 18,
+   "max_abs_residual_of_loo_from_r_log": 0.18,
+   "note": "compare with T1 max residual 1e-16 for r_w: r_log carries genuinely independent information, so results keyed on r_log survive"
+  }
+ }
+}

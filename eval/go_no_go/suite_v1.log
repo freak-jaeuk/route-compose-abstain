@@ -1,0 +1,36 @@
+held-out 150문항 × 조건 33
+BM25S Create Vocab:   0%|          | 0/202 [00:00<?, ?it/s]                                                           BM25S Convert tokens to indices:   0%|          | 0/202 [00:00<?, ?it/s]                                                                        BM25S Count Tokens:   0%|          | 0/202 [00:00<?, ?it/s]                                                           BM25S Compute Scores:   0%|          | 0/202 [00:00<?, ?it/s]                                                               no_abstain   139문항 520s → eval/go_no_go/runs_v1/no_abstain.jsonl
+  g5_none      150문항 527s → eval/go_no_go/runs_v1/g5_none.jsonl
+  g5_E         139문항 471s → eval/go_no_go/runs_v1/g5_E.jsonl
+  g5_P         150문항 476s → eval/go_no_go/runs_v1/g5_P.jsonl
+  g5_S         150문항 548s → eval/go_no_go/runs_v1/g5_S.jsonl
+  g5_G         150문항 560s → eval/go_no_go/runs_v1/g5_G.jsonl
+  g5_R         150문항 277s → eval/go_no_go/runs_v1/g5_R.jsonl
+  g5_EP        150문항 488s → eval/go_no_go/runs_v1/g5_EP.jsonl
+  g5_ES        150문항 506s → eval/go_no_go/runs_v1/g5_ES.jsonl
+  g5_EG        150문항 500s → eval/go_no_go/runs_v1/g5_EG.jsonl
+  g5_ER        150문항 258s → eval/go_no_go/runs_v1/g5_ER.jsonl
+  g5_PS        150문항 478s → eval/go_no_go/runs_v1/g5_PS.jsonl
+  g5_PG        150문항 482s → eval/go_no_go/runs_v1/g5_PG.jsonl
+  g5_PR        150문항 257s → eval/go_no_go/runs_v1/g5_PR.jsonl
+  g5_SG        150문항 526s → eval/go_no_go/runs_v1/g5_SG.jsonl
+  g5_SR        150문항 268s → eval/go_no_go/runs_v1/g5_SR.jsonl
+  g5_GR        150문항 267s → eval/go_no_go/runs_v1/g5_GR.jsonl
+  g5_EPS       150문항 480s → eval/go_no_go/runs_v1/g5_EPS.jsonl
+  g5_EPG       150문항 620s → eval/go_no_go/runs_v1/g5_EPG.jsonl
+  g5_EPR       150문항 254s → eval/go_no_go/runs_v1/g5_EPR.jsonl
+  g5_ESG       150문항 495s → eval/go_no_go/runs_v1/g5_ESG.jsonl
+  g5_ESR       150문항 254s → eval/go_no_go/runs_v1/g5_ESR.jsonl
+  g5_EGR       150문항 250s → eval/go_no_go/runs_v1/g5_EGR.jsonl
+  g5_PSG       150문항 456s → eval/go_no_go/runs_v1/g5_PSG.jsonl
+  g5_PSR       150문항 255s → eval/go_no_go/runs_v1/g5_PSR.jsonl
+  g5_PGR       150문항 257s → eval/go_no_go/runs_v1/g5_PGR.jsonl
+  g5_SGR       150문항 262s → eval/go_no_go/runs_v1/g5_SGR.jsonl
+  g5_EPSG      150문항 474s → eval/go_no_go/runs_v1/g5_EPSG.jsonl
+  g5_EPSR      150문항 264s → eval/go_no_go/runs_v1/g5_EPSR.jsonl
+  g5_EPGR      150문항 268s → eval/go_no_go/runs_v1/g5_EPGR.jsonl
+  g5_ESGR      150문항 270s → eval/go_no_go/runs_v1/g5_ESGR.jsonl
+  g5_PSGR      150문항 294s → eval/go_no_go/runs_v1/g5_PSGR.jsonl
+  proposed     139문항 248s → eval/go_no_go/runs_v1/proposed.jsonl
+
+분석: python eval/go_no_go/analyze_heldout_v1.py
