@@ -50,6 +50,11 @@ PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 # 3) Evaluation (60 items × abstention ON/OFF)
 PYTHONPATH=src python eval/run_eval.py
 python eval/analyze_eval.py
+
+# check_paper_numbers.py runs on the committed traces alone.
+# One check (gold re-derivation) additionally needs the structured store, which is
+# not tracked — run scripts/build_sqlite.py first, or that one check is skipped.
+python eval/check_paper_numbers.py
 ```
 
 The LLM backbone switches between local and cloud through the `RCA_LLM_BASE` and `RCA_LLM_MODEL` environment variables. Retrieval and embedding are pinned to CPU.

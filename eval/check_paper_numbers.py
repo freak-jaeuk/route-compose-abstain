@@ -32,6 +32,7 @@ def answered(name):
 
 def main():
     fails = []
+    skips = []
 
     def eq(label, got, want, nd=None):
         g = round(got, nd) if nd is not None else got
@@ -167,11 +168,18 @@ def main():
                     and {r["qid"]: r["verdict"] for r in runs(f"loo_{c.lower()}")}[q] != "ANSWER"), 16)
 
     # App. regold: 규칙 재도출이 60개 중 58개에서 저자 라벨과 일치.
+    # 스토어는 추적하지 않으므로(.gitignore) 빌드 전이면 이 검사만 건너뛴다.
+    # 나머지 검사는 전부 커밋된 trace 만으로 성립한다 -- 신선한 클론에서 이 스크립트가
+    # 실패부터 보여주면, 저장소가 스스로 내세우는 검증 습관과 어긋난다.
     import subprocess
-    out = subprocess.run([sys.executable, str(E / "gold_rederive.py")],
-                         capture_output=True, text=True).stdout
-    if "agreement 58/60" not in out:
-        fails.append(f"gold 재도출이 58/60 이 아니다: {out.splitlines()[0] if out else '(출력 없음)'}")
+    store = E.parent / "data/structured/kdca.db"
+    if not store.exists():
+        skips.append("gold 재도출 — 스토어 미빌드 (scripts/build_sqlite.py 실행 후 재검사)")
+    else:
+        out = subprocess.run([sys.executable, str(E / "gold_rederive.py")],
+                             capture_output=True, text=True).stdout
+        if "agreement 58/60" not in out:
+            fails.append(f"gold 재도출이 58/60 이 아니다: {out.splitlines()[0] if out else '(출력 없음)'}")
 
     # App. excl: 두 제외 시나리오의 risk/AUROC 차이.
     exc = json.load(open(E / "sensitivity.json"))
@@ -230,6 +238,17 @@ def main():
     eq("IMPL gold 분할", f"{N_ANS} answerable + {N_UNANS} unanswerable" in impl, True)
     if "2,550 lines" in impl:
         fails.append("IMPLEMENTATION.md 가 아직 2,550 lines 라고 말한다")
+    # README 와 같은 등급의 가드. EDW 재구축 때 README 만 고치고 여기를 빠뜨렸는데,
+    # 이 검사가 README 의 구조화 스토어 줄만 보고 있어서 잡히지 않았다.
+    impl_store = next((l for l in impl.splitlines() if l.startswith("| Data collection")), "")
+    if not impl_store:
+        fails.append("IMPLEMENTATION.md 에서 'Data collection' 줄을 못 찾았다 — 가드가 무력해진다")
+    for stale in ("14,226", "68 diseases", "18 regions"):
+        if stale in impl_store:
+            fails.append(f"IMPLEMENTATION.md 데이터 수집 줄에 낡은 값 {stale!r} 이 남아 있다")
+    for want in ("15,360", "64 diseases", "20 regions"):
+        if want not in impl_store:
+            fails.append(f"IMPLEMENTATION.md 데이터 수집 줄에 {want!r} 가 없다")
 
     # MCP 는 구현돼 있지 않다. 문서가 구현된 것처럼 말하면 안 된다.
     if list((E.parent / "src").rglob("*mcp*")):
@@ -243,12 +262,14 @@ def main():
     eq("stress set n", conf["n"], 100)
     eq("stress set 정답", conf["per_stratum_correct"], 45)
 
+    for s_ in skips:
+        print("건너뜀:", s_)
     if fails:
         print(f"실패 {len(fails)}건:")
         for f in fails:
             print("  -", f)
         return 1
-    print("논문 수치 전부 재현됨.")
+    print(f"논문 수치 전부 재현됨." + (f" (건너뜀 {len(skips)}건)" if skips else ""))
     return 0
 
 

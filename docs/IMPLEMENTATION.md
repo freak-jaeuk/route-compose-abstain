@@ -2,7 +2,7 @@
 
 This document covers **only what actually runs in the repository today**. For design intent see [ARCHITECTURE_v1.md](../ARCHITECTURE_v1.md); for a technical overview see [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md).
 
-- **about 9,300 lines** of Python (`src/rca` 1,532 · `scripts` 873 · `eval` 6,930 — the evaluation code is 74% of the repository)
+- **about 9,400 lines** of Python (`src/rca` 1,532 · `scripts` 873 · `eval` 6,961 — the evaluation code is 74% of the repository)
 - Domain: **infectious disease** (KDCA incidence statistics + 감염병예방법 (the Infectious Disease Control and Prevention Act) + a rule-extracted knowledge graph)
 - Three stores, three agents, the orchestrator, the LLM, and FastAPI all run on real data
 
@@ -14,7 +14,7 @@ None of this is a stub. Everything runs end-to-end on real public data, real ret
 
 | Layer | Status | Evidence |
 |---|---|---|
-| Data collection (KDCA API) | ✅ | 14,226 rows (68 diseases × 2015~2026 × 18 regions), nationwide = sum-of-regions consistency PASS |
+| Data collection (KDCA API) | ✅ | 15,360 rows (64 diseases × 2015~2026 × 20 regions), of which 600 are `-1` suppression sentinels; nationwide = sum-of-regions consistency PASS |
 | Join hub | ✅ | 67 matched — 98.5% of the 68 statistics types, 76.1% of the statute's 88 |
 | SQLite structured store | ✅ | Double counting and join integrity verified with real queries |
 | Document store (202 chunks) | ✅ | Article-level chunking of 감염병예방법·시행령·시행규칙 (the Act, its Enforcement Decree and its Enforcement Rules) |
