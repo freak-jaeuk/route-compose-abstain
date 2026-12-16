@@ -22,7 +22,7 @@ for name, on in [("proposed", frozenset(ALL_TRIGGERS)), ("no_abstain", frozenset
         done = {json.loads(l)["qid"] for l in open(out) if '"_run"' in l}
     if len(done) >= len(rows):
         print(f"  {name}: 이미 완료"); continue
-    tr = Tracer(out, run_id="confirm", system=name, backbone="gpt-oss-20b", temperature=0.0, seed=0)
+    tr = Tracer(out, run_id="confirm", system=name, backbone=None, temperature=0.0, seed=0)   # LLM 없음
     t0 = time.perf_counter()
     for g in rows:
         if g["qid"] in done: continue

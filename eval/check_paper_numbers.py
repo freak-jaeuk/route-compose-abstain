@@ -1,9 +1,11 @@
-"""논문에 인쇄된 수치가 raw trace 에서 그대로 재현되는지 검사한다.
+"""논문·README 에 인쇄된 수치 중 정해 둔 목록을 커밋된 trace·gold·분석 JSON(있으면 스토어·청크·원자료 CSV)과 대조한다.
 
 스토어나 gold 를 한 번 건드리면 논문의 여러 수치가 조용히 stale 이 된다
 (u_T, evidence marginal, Shapley CI, false-refusal 수, LOO 부호). 실제로 두 번 그랬다:
 gold 정정 때 한 번, 스토어를 폐기된 포털 뷰에서 현행 뷰로 옮겼을 때 또 한 번.
-그 부류를 다시 놓치지 않기 위한 회귀 검사다. 새 실행 없이 eval/runs 만 읽는다.
+그 부류를 다시 놓치지 않기 위한 회귀 검사다. 새 실행 없이 커밋된 산출물(eval/runs, eval/qa,
+eval/*.json, README·docs)을 읽는다. 스토어·문서 청크·data/raw CSV 는 추적하지 않으므로, 있으면
+그것으로 검사하고 없으면 해당 검사를 '건너뜀'으로 보고한다.
 
     python eval/check_paper_numbers.py
 """
@@ -168,13 +170,17 @@ def main():
                     and {r["qid"]: r["verdict"] for r in runs(f"loo_{c.lower()}")}[q] != "ANSWER"), 16)
 
     # App. regold: 규칙 재도출이 60개 중 58개에서 저자 라벨과 일치.
-    # 스토어는 추적하지 않으므로(.gitignore) 빌드 전이면 이 검사만 건너뛴다.
-    # 나머지 검사는 전부 커밋된 trace 만으로 성립한다 -- 신선한 클론에서 이 스크립트가
-    # 실패부터 보여주면, 저장소가 스스로 내세우는 검증 습관과 어긋난다.
+    # gold_rederive.py 는 스토어와 문서 청크를 읽는다. 둘 다 추적하지 않으므로(.gitignore)
+    # 하나라도 없으면 건너뛴다. 아래 원자료 검사(data/raw CSV)도 같다. 나머지 검사는 커밋된
+    # 산출물만으로 성립한다 -- 신선한 클론에서 이 스크립트가 실패부터 보여주면, 저장소가
+    # 스스로 내세우는 검증 습관과 어긋난다.
     import subprocess
     store = E.parent / "data/structured/kdca.db"
-    if not store.exists():
-        skips.append("gold 재도출 — 스토어 미빌드 (scripts/build_sqlite.py 실행 후 재검사)")
+    chunks = E.parent / "data/documents/law_chunks.jsonl"
+    missing = [p.relative_to(E.parent).as_posix() for p in (store, chunks) if not p.exists()]
+    if missing:
+        skips.append((1, f"gold 재도출 — {', '.join(missing)} 없음 "
+                         "(scripts/build_sqlite.py · scripts/build_document_chunks.py 실행 후 재검사)"))
     else:
         out = subprocess.run([sys.executable, str(E / "gold_rederive.py")],
                              capture_output=True, text=True).stdout
@@ -214,6 +220,11 @@ def main():
                     if all(o.get(k) == n[k] for k in n if k[1] == y and k in o)]
             eq("구 뷰와 완전 일치하는 연도", same, [str(y) for y in range(2015, 2024)])
             eq("구 뷰 2025 전국이 전부 0", {o[k] for k in o if k[1] == "2025"}, {0})
+        else:
+            skips.append((2, "구 뷰 대조 — data/raw/kdca_infectious_region.csv 없음 (scripts/fetch_kdca.py 실행 후 재검사)"))
+    else:
+        skips.append((8, "원자료 검사(구 뷰 대조 2건 포함) — data/raw/kdca_infectious_region_edw.csv 없음 "
+                         "(scripts/fetch_kdca_edw.py 실행 후 재검사)"))
 
     # README 와 IMPLEMENTATION.md — 저장소의 첫 화면이다. 여기가 조용히 낡는 것이
     # 이 저장소에서 실제로 벌어진 일이다: EDW 재구축 뒤 README 만 넉 달 전 수치를
@@ -262,14 +273,14 @@ def main():
     eq("stress set n", conf["n"], 100)
     eq("stress set 정답", conf["per_stratum_correct"], 45)
 
-    for s_ in skips:
-        print("건너뜀:", s_)
+    for n_, s_ in skips:
+        print(f"건너뜀 {n_}건:", s_)
     if fails:
         print(f"실패 {len(fails)}건:")
         for f in fails:
             print("  -", f)
         return 1
-    print(f"논문 수치 전부 재현됨." + (f" (건너뜀 {len(skips)}건)" if skips else ""))
+    print("실행한 논문 수치 검사 전부 통과." + (f" (건너뛴 검사 {sum(n for n, _ in skips)}건)" if skips else ""))
     return 0
 
 

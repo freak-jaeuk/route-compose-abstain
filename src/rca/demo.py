@@ -1,8 +1,14 @@
-"""배선 점검용 스모크 실행 — 실제 검색/LLM 없이 파이프라인 한 바퀴를 돈다.
+"""stub 스모크 실행 — 이 파일 안의 별도 stub 파이프라인으로 trace → 지표 유도만 점검한다.
+실제 파이프라인(rca.orchestrator)은 돌지 않는다.
 
 목적은 단 하나: **ARCHITECTURE_v1.md §8.1 의 "trace → 지표" 유도표가 실제로 성립하는가.**
 도구는 전부 결정론적 stub 이며, 여기서 나오는 수치는 연구 결과가 아니다.
-실제 도구가 붙으면 이 파일의 stub 함수만 교체된다 — 오케스트레이터·정책·계측은 그대로다.
+stub 데이터(claim_stats·보험 약관)는 이전 보험 도메인 초안의 것이다. 실제 데이터는 감염병 통계·법령이다.
+trace 는 실행마다 새 임시 디렉터리(rca-demo-*)에 쓴다. eval/runs 의 평가 trace 는 건드리지 않는다.
+실제 시스템은 이 파일을 쓰지 않는다. src/rca/orchestrator.py 가 별도 구현이며 라우터·PII 게이트·예산
+계측이 여기와 다르다(예: orchestrator 는 st.steps 를 채우지 않아 step·토큰·도구별 한도가 발동하지 않는다).
+공유하는 것은 Tracer(rca.trace)와 상태 모델(rca.state)뿐이다. 이 스모크가 통과해도 실제 파이프라인의
+동작은 보증되지 않는다.
 
 실행:  python -m rca.demo          (PYTHONPATH=src)
 """
@@ -10,7 +16,9 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import re
+import shlex
 import time
 from pathlib import Path
 
@@ -19,10 +27,11 @@ from rca.trace import Tracer
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLD = ROOT / "eval/qa/demo_gold.jsonl"
-RUNS = ROOT / "eval/runs"
 
 # ---------------------------------------------------------------- stub 데이터 계층
-# ponytail: 실제 SQLite/Qdrant/Kùzu 대신 상수. 스키마 경계와 실패 모드만 진짜처럼 흉내낸다.
+# ponytail: 실제 SQLite·문서·그래프 검색 대신 상수(이전 보험 초안의 스키마). 스키마 경계와 실패 모드도 실제
+# 시스템과 다르다 — stub 은 읍면동 단위를 OUT_OF_SCHEMA 로 거절하지만, 실제 orchestrator 는 17개 시도가 아닌
+# 지역명을 무시하고 전국 합계로 답한다(eval/runs/proposed.jsonl g036·g037).
 SCHEMA = {"claim_stats": ["region", "year", "amount"]}
 COVERAGE_YEARS = range(2019, 2025)
 GRANULARITY = {"지역", "시도"}  # 읍면동 단위는 존재하지 않음
@@ -201,16 +210,16 @@ SYSTEMS = [
 
 def main() -> None:
     gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()]
+    runs = Path(tempfile.mkdtemp(prefix="rca-demo-"))
     for cfg in SYSTEMS:
-        out = RUNS / f"{cfg['name']}.jsonl"
-        out.unlink(missing_ok=True)
+        out = runs / f"{cfg['name']}.jsonl"
         tr = Tracer(out, run_id="smoke-0001", system=cfg["name"],
                     backbone="stub@2026-07", temperature=0.0, seed=0)
         for g in gold:
             with tr.query(g["qid"]) as summary:
                 summary.update(run_one(cfg, g, tr))
-        print(f"{cfg['name']:9s} -> {out.relative_to(ROOT)}")
-    print(f"\n{len(gold)}문항 × {len(SYSTEMS)}조건 실행 완료. 지표: python eval/analyze.py")
+        print(f"{cfg['name']:9s} -> {out}")
+    print(f"\n{len(gold)}문항 × {len(SYSTEMS)}조건 실행 완료. 지표: python eval/analyze.py {shlex.quote(str(runs))}")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,12 @@
-"""trace JSONL → 지표 표. 입력은 로그뿐이며 시스템을 다시 실행하지 않는다.
+"""스텁 데모 trace → 지표 표. 입력은 trace 디렉터리와 eval/qa/demo_gold.jsonl 이며 시스템을 다시 실행하지 않는다.
 
-ARCHITECTURE_v1.md §8.1 유도표의 실행 가능한 형태다.
-새 지표가 필요하면 실험이 아니라 이 파일을 고친다.
+계산하는 지표: route Macro-F1 · coverage · selective accuracy · 거절 P/R · AURC · 질의당 호출·토큰 · p95 지연,
+그리고 거절 사유 분포(ARCHITECTURE_v1.md §8.1 유도표의 일부).
 
-실행:  python eval/analyze.py [runs_dir]
+스텁 데모(python -m rca.demo) 전용이다.
+60문항 평가 trace(eval/runs)의 지표는 eval/analyze_eval.py 로 본다.
+
+실행:  python eval/analyze.py <rca.demo 가 출력한 trace 디렉터리>
 """
 
 from __future__ import annotations
@@ -86,7 +89,10 @@ def _selfcheck() -> None:
     assert pctl([], 0.95) == 0.0
 
 
-def main(runs_dir: str = "eval/runs") -> None:
+def main(runs_dir: str | None = None) -> None:
+    if runs_dir is None:
+        sys.exit("사용법: python eval/analyze.py <trace 디렉터리> — `PYTHONPATH=src python -m rca.demo` 가 경로를 출력한다.\n"
+                 "평가 trace(eval/runs)의 지표는 python eval/analyze_eval.py")
     _selfcheck()
     gold = {}
     for line in (ROOT / "eval/qa/demo_gold.jsonl").read_text(encoding="utf-8").splitlines():
@@ -116,7 +122,7 @@ def main(runs_dir: str = "eval/runs") -> None:
         n = len(runs)
 
         answered = [r for r in runs if r["verdict"] == "ANSWER"]
-        # 스모크 채점 규약: gold 가 답변가능하고 라우팅이 맞아야 정답. 실제 실험에서는 EM/F1 로 대체된다.
+        # 스모크 채점 규약: gold 가 답변가능하고 라우팅이 맞아야 정답. 답변 내용은 채점하지 않는다.
         correct = lambda r: gold[r["qid"]]["answerable"] and r.get("route_pred") == gold[r["qid"]]["route_label"]  # noqa: E731
 
         missing = [r["qid"] for r in runs if not r.get("route_pred")]
@@ -158,4 +164,4 @@ def main(runs_dir: str = "eval/runs") -> None:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:2])
+    main(sys.argv[1] if len(sys.argv) == 2 else None)   # 인자가 정확히 하나가 아니면 사용법을 출력한다
