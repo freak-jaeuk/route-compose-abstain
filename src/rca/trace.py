@@ -119,7 +119,7 @@ if __name__ == "__main__":
         tr = Tracer(out, run_id="r1", system="proposed", backbone="m@2026-07", seed=0)
 
         with tr.query("qa_0001") as summary:
-            with tr.step("retrieve_documents", {"query": "실손보험 면책"}) as rec:
+            with tr.step("retrieve_documents", {"query": "결핵 신고 의무"}) as rec:
                 rec["output"] = {"chunks": 5}
                 rec["tokens_in"] = 120
             summary.update(verdict="ANSWER", answer_confidence=0.72, cited=["doc_001#3"])

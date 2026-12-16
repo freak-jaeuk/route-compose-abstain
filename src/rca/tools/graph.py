@@ -6,7 +6,7 @@
 템플릿:
   T1 질병 → 급수          (d:DiseaseType)-[:CLASSIFIED_AS]->(g:Grade)
   T2 질병 → 정의 조문      (d:DiseaseType)-[:DEFINED_IN]->(a:Article)
-  T3 법 조문 → 위임 시행령  (e:Article)-[:DELEGATES_TO]->(a:Article {no})   2-hop
+  T3 법 조문 → 인용한 시행령 (e:Article)-[:DELEGATES_TO]->(a:Article {no})   1-hop
 
 문서 검색이 위계를 판정하지 못하는 관계형 질의를 순회로 답한다.
 도구 진입점: GraphAgent(...).query(question) → {template, paths, source_ids}

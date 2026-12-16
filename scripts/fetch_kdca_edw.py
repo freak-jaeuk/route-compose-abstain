@@ -1,7 +1,8 @@
 """질병관리청 감염병포털 전수감시 지역별 발생통계 수집 — EDW(현행) 뷰.
 
-fetch_kdca.py 가 쓰던 selectSimpleAreaStats*Ajax.do 는 구 뷰다. 2015~2023 은 EDW 와
-값이 완전히 같지만 2024 는 부분집계이고 2025·2026 은 전 질병이 0 이다. 즉 그 0 은
+fetch_kdca.py 가 쓰던 selectSimpleAreaStats*Ajax.do 는 구 뷰다. 2015~2023 의 전국 값은 EDW 와
+완전히 같지만(시도 칸은 라벨이 어긋나 상당수가 다르다: 2023 수두 구 뷰 충북 7505 = EDW 경기 7505),
+2024 는 부분집계이고 2025·2026 은 전 질병이 0 이다. 즉 그 0 은
 출처의 의미가 아니라 잘린 뷰를 읽은 결과다. 현행 뷰는 rginEDW.do 가 쓰는
 selectBassAreaStatsListEDWAjax.do 이고, 한 번 호출로 전국+17시도+전남광주+미상 20행을
 모두 준다. 구 뷰의 chart/list 2회 호출과 '기타' 파생이 필요 없다.

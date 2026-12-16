@@ -1,7 +1,7 @@
 """LLM 백본 — 로컬 vLLM(gpt-oss-20b, OpenAI 호환)에 붙는다.
 
-OpenAI 호환이라 코드가 로컬/원격 무관하다. base_url·model만 환경변수로 바꾸면
-클라우드 API로도 동작한다. urllib만 쓰므로 openai SDK 의존이 없다.
+base_url·model 은 환경변수(RCA_LLM_BASE·RCA_LLM_MODEL)로 바꾼다. RCA_LLM_BASE 는 /v1 까지 포함한다.
+API 키를 보내지 않으므로 키를 요구하는 엔드포인트에는 붙지 않는다. urllib만 쓰므로 openai SDK 의존이 없다.
 
 gpt-oss-20b는 reasoning 모델이라 max_tokens를 넉넉히 줘야 content가 빈 채로
 끊기지 않는다(reasoning에 다 쓰고 answer가 안 나오는 사고 방지).
@@ -44,7 +44,7 @@ def chat(messages: list[dict], max_tokens: int = 512, temperature: float = 0.0,
 
 
 def chat_json(messages: list[dict], max_tokens: int = 512, **kw) -> dict:
-    """content에서 첫 JSON 객체를 파싱해 함께 반환. reasoning 모델 대비 넉넉한 토큰."""
+    """content 의 첫 `{` 부터 마지막 `}` 까지를 JSON 객체 하나로 파싱해 함께 반환(실패하면 LLMError). reasoning 모델 대비 넉넉한 토큰."""
     res = chat(messages, max_tokens=max_tokens, **kw)
     m = re.search(r"\{.*\}", res["content"], re.S)
     if not m:

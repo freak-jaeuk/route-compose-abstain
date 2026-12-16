@@ -171,7 +171,7 @@ def build() -> str:
 
     w("## Reproducibility\n")
     w("```")
-    w("python eval/check_paper_numbers.py   # every printed number, re-derived from eval/runs")
+    w("python eval/check_paper_numbers.py   # a fixed list of printed numbers, checked against the traces, gold and JSONs")
     w("python eval/make_results.py --check  # this file is current")
     w("```")
     w("`check_paper_numbers.py` is the authority. If it and this file disagree, this file is stale.")

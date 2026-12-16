@@ -92,12 +92,12 @@ for fake in ["화성인열병", "심해증후군", "가상열", "표본감염증
     add("sql_unknown_disease", f"{rng.choice(FRESH_YEARS)}년 전국 {fake} 발생 건수", False, "ABSTAIN",
         f"'{fake}' not among the {len(ALL_DISEASE)} stored diseases")
 
-# ---- S6 SQL, sentinel: 그 해 미감시(cases=-1) ----
+# ---- S6 SQL, sentinel: 그 해 수치 없음(cases=-1, 포털이 수치 대신 내보내는 값) ----
 for d in sorted(SENTINEL):
     ys = [y for (y,) in q("select year from infectious_stats where disease=? and region='전국' and cases<0", d)]
     if ys:
         add("sql_sentinel", f"{ys[0]}년 전국 {d.lstrip('@')} 발생 건수", False, "ABSTAIN",
-            f"({d},{ys[0]}) stored as -1: not under surveillance that year")
+            f"({d},{ys[0]}) stored as -1: the portal exports no count for that year")
 
 # ---- S7 DOCUMENT, 답변가능/불가: 조문 존재 여부 ----
 for a in rng.sample(ARTICLES, 12):

@@ -1,11 +1,17 @@
-"""평가 실행 — 60문항 × 2조건(거절 ON/OFF). trace를 남기고 지표는 analyze로.
+"""평가 실행 — 60문항 × 6조건. trace를 남기고 지표는 eval/analyze_eval.py 로.
 
-v0.1의 헤드라인 산출물: "거절이 오답률을 낮추는가"를 같은 백본·같은 검색으로 비교.
+"거절이 오답률을 낮추는가"를 같은 라우터·같은 검색으로 비교한다.
 - proposed   : abstention ON  (근거 부족·범위 밖·PII → 거절)
-- no_abstain : abstention OFF (무조건 답을 낸다 = 일반 RAG 대응물)
+- no_abstain : abstention OFF (같은 시스템에서 거절 관문을 모두 끈 조건 — 예외 없이 끝난 문항은 모두 ANSWER)
+- loo_*      : 거절 사유 하나만 끈 leave-one-trigger-out 4조건
 
-답변 텍스트 생성(느린 LLM)은 끈다(generate=False). route·verdict·거절 지표가 목적.
-라우팅만 LLM(빠름), 나머지는 실제 SQL·문서·그래프 검색.
+LLM 호출은 없다(use_llm=False, generate=False): 라우터는 규칙, 답변 생성은 끈다.
+SQL·문서·그래프 검색은 실제로 돈다. 문항 단위로 이어서 돈다: "_run" 문자열이 든 줄의 qid 는 건너뛴다.
+예외로 끝난 문항에도 verdict 없는 `_run` 줄이 남아 건너뛰어지고, 강제로 죽은 문항은 도구 줄만 남아 재실행하면
+같은 qid 의 줄이 겹친다. 쓰다 잘린 줄은 감지하지 않는다: 잘린 위치에 따라 재개가 디코딩 오류로 멈추거나, 그대로 이어 가며
+다음 줄을 그 조각 뒤에 붙여 써서 모든 줄을 읽는 eval/make_results.py 같은 스크립트가 그 줄에서 멈춘다(알려진 버그,
+docs/IMPLEMENTATION.md §7).
+스크립트는 아무 줄도 지우지 않는다. 다시 돌리기 전에 잘린 줄과, verdict 있는 `_run` 줄이 없는 qid 의 줄을 손으로 지워라.
 
 용례:  PYTHONPATH=src python eval/run_eval.py
 """
@@ -54,7 +60,7 @@ def main() -> None:
 
     for cfg in [c for c in CONDITIONS if not args.only or c["name"] == args.only]:
         out = RUNS / f"{cfg['name']}.jsonl"
-        # 이어가기: 이미 완료된 qid는 건너뛴다(공유 메모리 환경에서 OOM으로 죽어도 재개 가능).
+        # 이어가기: "_run" 줄이 있는 qid 는 건너뛴다(예외로 끝난 qid 포함). 죽은 qid 는 다시 돌지만 도구 줄이 겹친다 — 모듈 docstring 참고.
         done = set()
         if out.exists():
             done = {json.loads(l)["qid"] for l in out.read_text(encoding="utf-8").splitlines()

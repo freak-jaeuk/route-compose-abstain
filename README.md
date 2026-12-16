@@ -3,32 +3,35 @@
 > A multi-source question-answering platform that **selectively routes and composes**, per query,
 > knowledge scattered across structured statistics · legal documents · a knowledge graph, and **abstains** when evidence is insufficient.
 
-The domain is **infectious disease** (KDCA incidence statistics + 감염병예방법 (the Infectious Disease Control and Prevention Act) + a disease-grade / reporting-hierarchy graph). The architecture is domain-independent.
+The domain is **infectious disease** (KDCA incidence statistics + 감염병예방법 (the Infectious Disease Control and Prevention Act) + a knowledge graph of the articles of the Act and its Enforcement Decree, and of disease grades). The orchestration is not tied to this domain in principle, but the shipped rules (router patterns, query parser, graph templates) are written for it, and no second domain has been tried.
 
 ## Why
 
 Ordinary RAG sends every query through the same vector search. On numeric/aggregation queries, relational queries, and queries the data has no answer to,
 this produces wasted computation and plausible-sounding wrong answers. RCA calls only the sources a given query needs,
-verifies the evidence per route, and then emits one of `ANSWER` / `CLARIFY` / `ABSTAIN`.
+checks the evidence per route, and then either answers (`ANSWER`) or abstains with a reason code (`ABSTAIN`).
+A third outcome, `CLARIFY`, is defined in the state model but not implemented.
 
 ## Components
 
 | Route | Backend | Queries handled | Example |
 |---|---|---|---|
 | SQL | SQLite (read-only) | numbers · aggregation · trends | "2023년 시도별 수두 발생 건수" (2023 chickenpox case counts by province) |
-| Document | Qdrant + BM25(kiwi) + reranker | definitions · descriptions | "제2급감염병 신고 기한은?" (what is the reporting deadline for a Class 2 infectious disease?) |
+| Document | dense (BGE-m3-ko, in-memory NumPy) + BM25(kiwi) + reranker | definitions · descriptions | "제2급감염병 신고 기한은?" (what is the reporting deadline for a Class 2 infectious disease?) |
 | Graph | Ladybug (openCypher) | relations · hierarchy | "제8조의2가 시행령에 위임한 규정" (the provisions Article 8-2 delegates to the Enforcement Decree) |
-| Composite | combination of the above | compound | "수두 신고기준 설명 + 최근 3년 추이" (explain the chickenpox reporting criteria + the last 3 years' trend) |
+| Composite | document + SQL legs on the whole question (no decomposition into sub-questions) | compound | "수두 신고기준 설명 + 최근 3년 추이" (explain the chickenpox reporting criteria + the last 3 years' trend) |
 | Abstain | — | no evidence | "김철수 확진 여부" (whether a named individual is a confirmed case — PII) · "2030년 전망" (2030 outlook — out of range) |
+
+With abstention on, all 6 composite items of the evaluation abstain: the document leg, searched with the whole question, returns no chunk above the reranker's score floor, so the SQL leg never runs. With abstention off all 6 get an `ANSWER` verdict: four with SQL evidence and two with no evidence at all.
 
 ## Data (all public)
 
 | Store | Scale | Source |
 |---|---|---|
-| Structured | 15,360 rows (64 diseases × 2015~2026 × 20 regions), of which 600 are `-1` suppression sentinels | [KDCA Infectious Disease Portal](https://dportal.kdca.go.kr) |
-| Document | 202 chunks of 감염병예방법 (the Act). The Enforcement Decree and Rules are fetched too, but feed the graph rather than document retrieval | [Korean Law Information Center](https://www.law.go.kr) |
-| Graph | 285 nodes (213 articles · 68 diseases · 4 grades) · 260 edges, of which 125 are delegation | rule-based extraction from the statutes above (no LLM) |
-| Join hub | 67 matched: 98.5% of the 68 statistical types, 76.1% of the statute's 88 enumerated types | `data/disease_hub.csv` |
+| Structured | 15,360 rows (64 diseases × 2015~2026 × 20 regions), of which 600 are `-1`, a value the portal exports instead of a count for 30 disease-years (all 20 regions at once); the store has no counts for those years. Aggregate queries do not yet exclude them ([known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)) | [KDCA Infectious Disease Portal](https://dportal.kdca.go.kr) |
+| Document | 202 chunks of 감염병예방법 (the Act). The Enforcement Decree is fetched too and feeds the graph; the Enforcement Rules are fetched but not used yet | [Korean Law Information Center](https://www.law.go.kr) |
+| Graph | 285 nodes (213 articles · 68 diseases · 4 grades) · 260 edges: 125 Decree-to-Act links (`DELEGATES_TO`), 67 grade links, 68 links to Article 2 | articles parsed from the statutes above; Decree-to-Act links from "법 제N조" citations found by regular expression (no LLM; the rule has known misses and false links, see [known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)); disease records and grade assignments from the join hub (the 4 grade nodes are fixed in code) |
+| Join hub | 67 of the 68 statistical disease types matched to a statutory grade (98.5%) | `data/disease_hub.csv` |
 
 ## Running
 
@@ -36,34 +39,50 @@ verifies the evidence per route, and then emits one of `ANSWER` / `CLARIFY` / `A
 pip install -r requirements.txt
 
 # 1) Build the data (collect from public APIs → build the stores)
-python scripts/fetch_kdca.py            # collect incidence statistics (sequential, ~20 min)
-python scripts/fetch_law.py             # 3 statutes
-python scripts/build_disease_hub.py     # join hub
+python scripts/fetch_kdca_edw.py        # collect incidence statistics (current EDW view; sequential, ~15 min)
+LAW_OC=YOUR_OC_KEY python scripts/fetch_law.py  # 3 statutes; LAW_OC is your law.go.kr Open API key (without it, the script uses "test")
+# The join hub data/disease_hub.csv is committed. scripts/build_disease_hub.py rebuilds it from
+# data/law/law_grade_diseases.json, which no script in this repository produces.
 python scripts/build_sqlite.py          # structured store
 python scripts/build_document_chunks.py # document chunking
-python scripts/build_graph.py           # knowledge graph
+python scripts/build_graph.py           # knowledge graph (to rebuild, delete data/graph/idc.kuzu first: known bug)
+# First run only: download the embedding and reranker models through the document agent's self-check.
+# Later runs load them from the Hugging Face cache (src/rca/tools/docs.py sets HF_HUB_OFFLINE=1 unless it is set).
+HF_HUB_OFFLINE=0 python src/rca/tools/docs.py
 
-# 2) Demo server (the LLM is an OpenAI-compatible endpoint, default localhost:30070)
+# 2) Demo server (the LLM is an OpenAI-compatible endpoint, default http://localhost:30070/v1)
+#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list (cut at 600 characters), not generated text.
 PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 #   → http://localhost:8000  (single-page UI)
 
-# 3) Evaluation (60 items × abstention ON/OFF)
+# 3) Evaluation: 60 items × 6 conditions (abstention ON/OFF + 4 leave-one-out).
+#    No LLM is called: rule router, answer generation off.
+#    run_eval.py resumes per item: with the committed traces in eval/runs/ it re-runs no query, but it
+#    first loads the document chunks and the graph from step 1 (and the embedding model if the chunk
+#    embeddings are not cached yet).
 PYTHONPATH=src python eval/run_eval.py
 python eval/analyze_eval.py
 
-# check_paper_numbers.py runs on the committed traces alone.
-# One check (gold re-derivation) additionally needs the structured store, which is
-# not tracked — run scripts/build_sqlite.py first, or that one check is skipped.
+# check_paper_numbers.py needs only committed files (traces, gold labels, analysis JSONs). Checks that
+# need locally built data (the structured store and document chunks, the raw statistics CSVs) are
+# reported as skipped when those files are absent.
 python eval/check_paper_numbers.py
 ```
 
-The LLM backbone switches between local and cloud through the `RCA_LLM_BASE` and `RCA_LLM_MODEL` environment variables. Retrieval and embedding are pinned to CPU.
+The LLM endpoint is set with `RCA_LLM_BASE` (the base URL including `/v1`; default `http://localhost:30070/v1`) and `RCA_LLM_MODEL`. It must serve OpenAI-style `GET /models` and `POST /chat/completions` without an API key (none is sent). The server checks `GET /models` (HTTP 200, 5-second timeout) before LLM routing and, separately, before answer generation: a failed check before routing means rule routing, and a failed check before generation means the answer is the evidence list (cut at 600 characters). A chat call has a 60-second timeout, and its reply must contain a JSON object within the call's token limit (384 tokens for routing, 800 for an answer; a reasoning model such as the default gpt-oss-20b can spend them before answering). A routing call that fails with an HTTP, timeout or JSON error falls back to the rules; a failed answer call raises, and the API returns HTTP 500. Embedding and reranking run on CPU by default (`RCA_DEVICE` overrides).
 
-## Evaluation — does abstention prevent wrong answers?
+## Evaluation — does abstention prevent answers to unanswerable questions?
 
-Same backbone, same retrieval, same router; only the abstention policy is toggled.
-60 items (44 answerable + 16 unanswerable, 6 minimal-edit pairs). Every number here is
-read from [eval/RESULTS.md](eval/RESULTS.md), which is generated from the traces.
+Evaluation conditions: rule router, answer generation off, no LLM calls. **Risk** is the share of
+answered items whose gold label is unanswerable; answer text is neither generated nor scored. With
+generation off, confidence is a heuristic: it grows with the evidence count for answers, and
+abstentions get a fixed low value or the router's score. All conditions run the same router and
+retriever code; only the set of enabled abstention gates differs. An enabled gate that fires ends the
+run with `ABSTAIN`; a disabled gate lets the query continue. 60 items (44 answerable + 16 unanswerable;
+6 of the unanswerable items are written as variants of answerable ones, marked by the `twin_of` field of
+`eval/qa/gold.jsonl`). The metrics below are read from [eval/RESULTS.md](eval/RESULTS.md) (risk 0.098 is
+its 4 of 41), which `eval/make_results.py` generates from the traces, the gold labels and the analysis
+JSON files in `eval/`.
 
 | Condition | coverage | risk | abstention P | abstention R | AUROC↑ | AURC↓ |
 |---|---|---|---|---|---|---|
@@ -81,8 +100,10 @@ Reporting accuracy alone hides this half of the picture.
 
 Two results that cut against the system, both in [eval/RESULTS.md](eval/RESULTS.md):
 
-- **The shipped configuration is dominated.** The evidence gate alone answers 41 of 60 at
-  risk 0.098 — six more answers than the full five-gate policy, and *the same four* errors.
+- **On these 60 items, the shipped configuration is dominated.** The evidence gate alone answers 41 of 60 at
+  risk 0.098 (4 of 41) — six more answered items than the full five-gate policy, and *the same four*
+  unanswerable items answered (g034, g036, g037, g041: each names a disease or place that the store does not
+  have, and the query parser drops the name; see [known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)).
   The other four gates refuse 6 further queries, all gold-answerable, and prevent none.
 - **A zero evidence count, read off the OFF condition alone, beats the policy.** It refuses
   15 queries of which 12 are truly unanswerable — precision 0.800 against the policy's 0.480
@@ -97,8 +118,13 @@ query reached that gate.
 
 Five of the eight reason codes fire on this workload, so the full lattice is 2⁵ = 32
 configurations = 1,920 query executions — computed exactly, no sampling
-([`eval/shapley.py`](eval/shapley.py), traces in `eval/runs/shap5_*.jsonl`). The other three
+([`eval/shapley.py --game 5`](eval/shapley.py); traces in `eval/runs/`: the 26 `shap5_*` files plus `proposed`
+and the five `loo_*` runs). The other three
 codes were enabled in all 32 reruns and fired in none, so they are dummy players with φ = 0.
+They stay silent for different reasons: `SOURCE_CONFLICT` has no code path that emits it;
+`BUDGET_EXCEEDED` can come only from the 180-second deadline (the step and token limits are never
+given the executed steps), and no query reached it; `SQL_EXECUTION_FAILURE` has an emitter that this
+workload never triggers.
 
 All columns give the effect on risk of **enabling** the trigger; negative = lowers risk.
 
@@ -114,9 +140,9 @@ All columns give the effect on risk of **enabling** the trigger; negative = lowe
 Efficiency holds: Σφ = v(N) − v(∅) = 0.114 − 0.267 = −0.152.
 
 **Leave-one-out reports exactly zero for three gates, and the wrong sign for the other two.**
-Removing a trigger does not stop the query from being abstained; it only changes *which* gate
-catches it. Drop `PRIVACY_RESTRICTED` and all of its items fall through to
-`LOW_ROUTER_CONFIDENCE`; drop `OUT_OF_SCHEMA` and they fall through to
+For those three, removing the trigger does not stop its queries from being abstained; it only changes
+*which* gate catches them. Drop `PRIVACY_RESTRICTED` and all of its items fall through to
+`LOW_ROUTER_CONFIDENCE`; drop `OUT_OF_SCHEMA` or `GRAPH_PATH_NOT_FOUND` and they fall through to
 `INSUFFICIENT_EVIDENCE`. The answered sets come back byte-identical, which forces LOO = 0
 exactly. Abstention triggers **cascade**, so one-at-a-time ablation measures a contribution
 only when nothing downstream catches the query.
@@ -128,21 +154,22 @@ leave-one-out gives it the opposite sign (+0.014).
 
 | Document | Contents |
 |---|---|
-| [docs/TECHNICAL_OVERVIEW.md](docs/TECHNICAL_OVERVIEW.md) | Technical overview — flow · components · stack · "how this differs from ordinary RAG" |
-| [ARCHITECTURE_v1.md](ARCHITECTURE_v1.md) | System design — trace schema · security boundary · ADRs |
-| [docs/RESEARCH_PLAN_v2.md](docs/RESEARCH_PLAN_v2.md) | Research design — evaluation set · labeling · metrics (for the paper extension) |
+| [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) | What actually runs today, and known limitations |
+| [docs/TECHNICAL_OVERVIEW.md](docs/TECHNICAL_OVERVIEW.md) | Narrative overview of what is built — flow · components · stack — with the designed-but-unbuilt parts marked |
+| [ARCHITECTURE_v1.md](ARCHITECTURE_v1.md) | System design written before the agents were built — trace schema · security boundary · ADRs (parts not built; see its banner) |
+| [docs/RESEARCH_PLAN_v2.md](docs/RESEARCH_PLAN_v2.md) | Research design as planned — evaluation set · labeling · metrics (the shipped evaluation is smaller; see its banner) |
 | [eval/RESULTS.md](eval/RESULTS.md) | Measured results |
 
 ## Design points
 
-- **Instrumentation first** — 1 tool call = 1 JSONL line. Every metric comes from this log and nowhere else.
+- **Instrumentation first** — 1 tool call = 1 JSONL line. The routing and abstention metrics are computed from this log joined with the gold labels.
 - **A successful tool call ≠ sufficient evidence** — even when retrieval returns results, an answer is given only after the evidence gate is passed.
-- **The graph is not built with an LLM** — the "법 제N조" ("Article N of the Act") delegations in the Enforcement Decree are extracted by regular expression (reproducibility).
-- **Security is not negotiable** — SQL is read-only · SELECT-only · parameter-bound · whitelisted · PII-blocked.
+- **The graph is built without an LLM** — articles come from the statute JSON, strings of the form "법 제N조" ("Article N of the Act") in the Enforcement Decree are matched by regular expression (reproducible, though the rule has known misses and false links), and the disease grades come from the join hub.
+- **Security is not negotiable** — SQL is read-only · SELECT-only · parameter-bound · whitelisted; questions that match person-identifying patterns are refused before routing (a pattern list: it misses some person-identifying questions and refuses some statistics questions, e.g. "2023년 수두 환자 수").
 
 ## Notice
 
-The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. No personal data is handled.
+The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl`; a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is.
 Statute full texts are not redistributed but reproduced via `scripts/fetch_law.py` (source: 법제처 / Ministry of Government Legislation, KOGL).
 
 ## License

@@ -5,7 +5,7 @@
        → dense(BGE-m3-ko) top-N   ┘→ RRF 융합 → cross-encoder rerank → top-k + 근거
 
 한국어는 형태소 토크나이저 없이 BM25가 무의미하므로 kiwipiepy를 쓴다.
-dense/reranker는 CPU 고정 — 공유 GPU 부하와 무관하게 재현되도록(워크플로우 권고).
+dense/reranker는 기본 CPU에서 돈다(RCA_DEVICE 로 바꿀 수 있다).
 임베딩은 빌드 시 1회 계산해 캐시하고, 이후엔 로드만 한다.
 
 도구 진입점: DocAgent(...).search(query, k) → [{chunk_id, article_no, text, score, span}]

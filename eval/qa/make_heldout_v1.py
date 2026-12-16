@@ -41,7 +41,7 @@ OUT = ROOT / "eval/qa/heldout_v1.jsonl"
 SEED = 20260805
 YEAR_MIN, YEAR_MAX = 2015, 2026          # 검증기 허용 범위 (sql.py 와 같은 상수, 값만 복제)
 DATA_MAX = 2024                          # 실제 관측치가 있는 마지막 해 (2025·2026 전부 0)
-SENTINEL = -1                            # 미감시 셀 표식. SUM 을 오염시키므로 정답 풀에서 제외
+SENTINEL = -1                            # 포털이 수치 대신 내보내는 값. SUM 을 오염시키므로 정답 풀에서 제외
 
 # 목표: 150문항, 60문항과 동일한 answerable 비율 (44/60 = 110/150 = 73.3%)
 N_TARGET = 150

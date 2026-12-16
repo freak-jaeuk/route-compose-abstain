@@ -1,9 +1,16 @@
-"""Orchestrator — 질의를 라우팅·실행·검증하고 ANSWER/CLARIFY/ABSTAIN을 결정한다.
+"""Orchestrator — 질의를 라우팅·실행·검증하고 ANSWER/ABSTAIN을 결정한다.
+CLARIFY는 상태 모델에만 정의돼 있고 내보내는 코드 경로가 없다.
 
-흐름:  route → (COMPOSITE면 분해) → 경로별 도구 실행 → 근거 검증 → 답변 생성 → 정책
-모든 도구 호출은 tracer.step으로 계측되고, 예외는 AbstainReason으로 매핑된다.
+흐름:  PII 게이트 → route(+라우터 신뢰도 게이트) → 고정 계획(COMPOSITE는 질문 전체로 문서 경로 다음
+       SQL 경로, 하위 질문 분해 없음) → 경로마다 예산(deadline) 확인 → 도구 실행(켜진 실패 사유면 거절)
+       → 근거 게이트 → (generate=True면) 답변 생성.
+거절 판정은 모두 답변 생성 전에 끝나고, 생성 뒤에는 거절하지 않는다(supported=false 도 confidence 0.1 인 ANSWER).
+모든 도구 호출은 tracer.step으로 계측된다. AbstainReason 으로 매핑되는 예외는 SQL 도구의 SqlError 뿐이고,
+그 밖의 예외(문서·그래프 검색, 답변 생성의 llm.LLMError 등)는 run_query 밖으로 전파된다. trace 에 ok=false 줄이
+남는 것은 tracer.step 블록 안에서 난 예외뿐이다.
 
-계획형(planned) 오케스트레이션이다. 예산 초과·근거 부족·범위 밖은 답이 아니라 거절이다.
+계획형(planned) 오케스트레이션이다. 켜진 관문에서 예산 초과·근거 부족·범위 밖은 답이 아니라 거절이다
+(꺼진 관문은 질의를 다음 단계로 넘긴다).
 """
 
 from __future__ import annotations
@@ -45,7 +52,7 @@ class Agents:
 
     # ── NL → QuerySpec (SQL 경로) ────────────────────────────
     def nl_to_queryspec(self, q: str) -> tuple[sql_tool.QuerySpec, int, int]:
-        """질문에서 질병·연도·지역·집계를 뽑아 QuerySpec으로. LLM 실패 시 규칙 폴백."""
+        """질문에서 질병·연도·지역·집계를 규칙으로 뽑아 QuerySpec으로. LLM 은 쓰지 않는다(토큰 0)."""
         ti = to = 0
         disease = self._match_disease(q)
         yrs = [int(y) for y in re.findall(r"(20\d\d)", q)]
@@ -89,8 +96,10 @@ class Agents:
 
 _REGIONS = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종",
             "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"]
-# 현행 포털 뷰는 17개 시도를 각각 제공한다. 구 뷰가 쓰던 '전남광주' 합산 칸은
-# 남아 있지만 값이 항상 0이라 질의 어휘에 넣지 않는다.
+# 현행 포털 뷰는 17개 시도를 각각 제공한다. '전남광주' 칸은 2025년까지 0(−1 자리표시자 연도 제외)이고 2026년에는
+# 19개 질병에 전남·광주와 별개의 값이 있다. 질의 어휘에 없어서 지역을 지정한 질의는 이 칸을 읽지 않는다
+# ('전남광주'라고 써도 부분 문자열로 광주·전남 두 행을 읽는다). 시도별(by_region) 집계는 sql.NON_SIDO 가 이 칸을
+# 빼고, 지역을 지정하지 않은 합계·연도별 질의는 전국 행을 읽으므로 이 칸의 건수가 들어 있다.
 _REGION_ALIAS: dict[str, str] = {}
 
 
@@ -181,7 +190,9 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
     """
     on = (ALL_TRIGGERS if abstention else frozenset()) if abstain_on is None else abstain_on
     # CPU 검색·리랭킹이 느려 기본 30초 deadline이 평가 중 발동했다. 예산 트리거가
-    # 거절 효과 측정에 섞이지 않도록 평가에서는 넉넉히 준다(무한 루프 방지는 step 한도가 맡는다).
+    # 거절 효과 측정에 섞이지 않도록 run_query 는 모든 호출(평가·API)에 180초를 준다. 시간은
+    # 경로를 시작하기 전에만 확인한다. step·토큰 한도는 st.steps 가 채워지지 않아 발동하지 않는다
+    # — 계획이 최대 2경로라 루프가 없다.
     st = RunState(run_id=tr.run_fields.get("run_id", "?"),
                   qid=qid, question=question, system=system,
                   budget=Budget(deadline_ms=180_000))
@@ -218,7 +229,7 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
         if "LOW_ROUTER_CONFIDENCE" in on:
             return finish(verdict="ABSTAIN", abstain_reason="LOW_ROUTER_CONFIDENCE",
                           answer_confidence=r["conf"])
-        st.route_pred = "DOCUMENT"   # 트리거 꺼짐: 근거가 애매해도 문서 경로로 답을 강제한다
+        st.route_pred = "DOCUMENT"   # 트리거 꺼짐: 문서 경로로 보낸다(뒤의 관문은 그대로 적용된다)
     if "LOW_ROUTER_CONFIDENCE" in on and st.route_conf < threshold:
         return finish(verdict="ABSTAIN", abstain_reason="LOW_ROUTER_CONFIDENCE",
                       answer_confidence=st.route_conf)
@@ -235,7 +246,7 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
             if "BUDGET_EXCEEDED" in on:
                 return finish(verdict="ABSTAIN", abstain_reason="BUDGET_EXCEEDED",
                               answer_confidence=0.1)
-            break   # 트리거 꺼짐: 예산이 끝나면 실행만 멈추고, 모은 근거로 답한다
+            break   # 트리거 꺼짐: 남은 경로를 건너뛰고, 모은 근거를 들고 근거 게이트로 간다
         reason = _leg(st, tr, agents, leg)
         if reason and reason in on:
             return finish(verdict="ABSTAIN", abstain_reason=reason, answer_confidence=0.1)

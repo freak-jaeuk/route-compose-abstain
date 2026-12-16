@@ -5,13 +5,58 @@
 
 Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Results](eval/RESULTS.md) · [README](README.md)
 
+> ⚠️ **Design document, written before the agents and the orchestrator were built.** Parts of it come from an
+> earlier draft in an insurance domain, and only some passages were corrected after the code was written. What runs
+> today is recorded in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md). Differences from the shipped code, by section:
+>
+> - **§1–§3** — The evaluation calls no LLM (rule router, answer generation off); the LLM is called only by the demo server and, when an endpoint is up, by the `llm.py`/`router.py` self-checks on fixed test strings.
+>   Data collection and the first model download need the network, and the demo server calls its LLM endpoint. There is no Query Analyzer stage, no
+>   decomposition of COMPOSITE queries (the document leg, then the SQL leg, run on the whole question), no tool retries
+>   or fallback paths, and no verify stage beyond per-leg failure checks and an empty-evidence gate. `CLARIFY` and its
+>   reason codes are never emitted.
+> - **§4, §9** — The step, token and per-tool budget limits are defined but never given the executed steps; only the
+>   180-second deadline, checked before each leg, can trigger `BUDGET_EXCEEDED`. τ is a fixed 0.5, not calibrated; with the rule router it never binds (every non-ABSTAIN route scores at
+>   least 0.6), so `LOW_ROUTER_CONFIDENCE` fires only when no keyword matches.
+>   `SOURCE_CONFLICT` has no emitter.
+> - **§5** — The Composite Agent and the Verifier are not built: nothing checks whether an answer is supported by its
+>   evidence, and the demo LLM's "supported?" answer only lowers confidence to 0.1. The Document Agent searches article
+>   chunks of the Act only (JSONL built from the statute JSON), with one chunking mode. The Graph Agent has 3 templates, chosen by rules, and no free-form fallback.
+>   The encoder and oracle routers are not built. The rule router counts keywords per route (no regex or schema
+>   vocabulary), and the LLM router parses the text from the first `{` to the last `}` of a free-text reply as one JSON object and falls back to the rules if that fails (no structured-output mode).
+> - **§6** — The tool contract is not built: no MCP tool schemas exist in code, and the orchestrator calls three tools
+>   in-process with inputs and outputs that differ from the table. `inspect_schema` exists only as an unused stub in
+>   `src/rca/demo.py`; `verify_evidence` does not exist.
+> - **§7** — Qdrant and PostgreSQL were never wired in: dense retrieval uses an in-memory NumPy array, and `sql.py` is
+>   SQLite-only.
+> - **§8** — Tool lines in the shipped traces record counts (row_count, hits, number of graph paths) and the input,
+>   not SQL text, ranked chunks or graph paths, and `eval/qa/gold.jsonl` has no gold SQL, documents, paths or evidence
+>   spans. The SQL-accuracy, retrieval, path-recall and citation rows of §8.1 therefore cannot be computed. `cited`
+>   holds the source IDs of the collected evidence and is filled before any generation, so it is not a record of what
+>   an answer text cites.
+> - **§10** — There is no statement timeout, and the only row cap is `LIMIT 500` on the `raw` aggregation, which
+>   the orchestrator never requests. The graph path also binds question-derived values, as parameters.
+> - **§11** — No answer is scored: every evaluation runner turns generation off, so risk and AURC count an answer
+>   as wrong only when its item is unanswerable. `answer_confidence` is a heuristic: min(0.9, 0.5 + 0.1 × evidence
+>   count) for answers, the router's score for router refusals, and a constant for other refusals.
+> - **§12–§13** — The 8-condition harness, `configs/`, the ReAct baseline, `rca.run`, the dev/test split and τ
+>   calibration are not built. The evaluation runs abstention ON/OFF and leave-one-trigger-out
+>   (`eval/run_eval.py`) and a 32-configuration Shapley lattice (`eval/shapley.py --game 5`; the `proposed`
+>   and `loo_*` traces in `eval/runs/` come from it), plus a 100-item stress set and a 150-item held-out set. Every committed trace
+>   directory except `eval/go_no_go/runs_v1/` carries `backbone: "gpt-oss-20b"` although no LLM ran, and no trace
+>   records a snapshot date (see `eval/runs/README.md`).
+> - **§14–§15** — `policy.py`, `verify.py`, `mcp_server.py`, `configs/`, `deploy/` and `tests/` do not exist; the
+>   code has `router.py`, `llm.py` and `tools/{sql,docs,graph}.py` instead of the `router/` package and
+>   `tools/{schema,verify}.py`, and `data/` holds `raw/ structured/ documents/ law/ graph/ runs/` and `disease_hub.csv`.
+> - The examples built on `claim_stats`, `InsuranceProduct` or insurance terms are hypothetical and come from the
+>   insurance draft; the shipped data is infectious-disease statistics and statutes.
+
 ---
 
 ## 1. Design Principles
 
 | # | Principle | Meaning |
 |---|---|---|
-| P1 | **Instrument-first** | Every tool call writes one trace JSONL line on exit (including on exception), and every query writes a `_run` terminating line. All paper metrics are derived from this log; no separate instrumentation code is added later. |
+| P1 | **Instrument-first** | Every tool call writes one trace JSONL line on exit (including on exception), and every query writes a `_run` terminating line; a process killed mid-query leaves these lines missing (see docs/IMPLEMENTATION.md §7). The routing and abstention metrics are derived from this log; no separate instrumentation code is added later. |
 | P2 | **Abstention is not a failure** | `ABSTAIN`/`CLARIFY` are normal terminal states. They take precedence over an answer without evidence. |
 | P3 | **Single backbone** | Every experimental condition uses the same LLM, the same temperature, and the same seed. The only difference between systems is orchestration. |
 | P4 | **Baselines are config, not code branches** | The 8 experimental conditions share one runtime. No `if system == "react"` branching. |
@@ -42,7 +87,7 @@ flowchart TD
     end
 
     T1 --> ST[(SQLite / PostgreSQL)]
-    T2 --> VS[(Qdrant · BM25)]
+    T2 --> VS[(NumPy dense · BM25)]
     T3 --> GR[(Ladybug / Neo4j)]
 
     T1 --> V[Evidence & Execution Verifier]
@@ -158,17 +203,20 @@ Implementation: [`src/rca/state.py`](src/rca/state.py) · [`src/rca/trace.py`](s
 ### 5.2 Document Agent — retrieval pipeline
 
 ```
-parse(HWP/PDF/HTML) → normalize → chunk → index
+shipped:  statute JSON (법제처 API, the Act only) → article-level chunks (above 1,200 characters, one chunk per 호;
+          the split drops the 항 text, a known bug) → index
                                             ├── BM25 (kiwi morphological tokenizer)
-                                            └── Dense (bge-m3, Qdrant)
-query → both paths in parallel → RRF fusion → cross-encoder rerank(top-50→top-5) → return evidence spans
+                                            └── Dense (BGE-m3-ko, in-memory NumPy)
+          query → BM25, then dense → RRF fusion → cross-encoder rerank (top-30 → top-5; the orchestrator keeps 3)
+          → whole-chunk evidence
+planned:  parse(HWP/PDF/HTML) → normalize → chunk → index; both paths in parallel; rerank top-50 → top-5
 ```
 
-The 3 chunking modes are a config switch (`fixed` / `semantic` (Article/Clause boundaries) / `parent_child`) and are **selected on dev only**.
+**Planned, not built:** 3 chunking modes as a config switch (`fixed` / `semantic` (Article/Clause boundaries) / `parent_child`), **selected on dev only**. The shipped chunker has one mode.
 
 ### 5.3 Graph Agent — Cypher templates first
 
-Free-form Cypher generation has a high failure rate and a large security risk. We keep **6 templates**, one per relation type, and the LLM only selects a template and fills in its parameters.
+Free-form Cypher generation has a high failure rate and a large security risk. The design keeps **6 templates**, one per relation type, with the LLM only selecting a template and filling in its parameters (built: 3 templates, selected and filled by regex rules, no LLM).
 
 ```cypher
 -- T3: product → coverage → exclusion (2-hop)
@@ -177,17 +225,18 @@ OPTIONAL MATCH (p)-[:EXCLUDES]->(e:Exclusion)
 RETURN p, c, e LIMIT $limit
 ```
 
-Queries the templates cannot handle fall back to free-form generation, but **the template/free-form ratio and the success rate of each are recorded in the trace** (one table in the paper).
+**Planned, not built:** queries the templates cannot handle fall back to free-form generation, but **the template/free-form ratio and the success rate of each are recorded in the trace** (one table in the paper).
 
 ---
 
-## 6. Tool Layer (MCP contract — schemas defined, server not shipped)
+## 6. Tool Layer (planned MCP contract — not built)
 
-The tools below are defined as a fixed input/output contract in MCP schema form. As of v0.1
-the orchestrator calls them in-process; the MCP server that would expose the same contract to
-external clients is v0.2 and is **not implemented** (see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) §1).
+The tools below are a planned input/output contract in MCP schema form; no MCP tool schemas exist in code. As of v0.1
+the orchestrator calls three tools in-process (`query_structured_data`, `retrieve_documents`,
+`query_knowledge_graph`) with inputs and outputs that differ from this table, and the MCP server is
+**not implemented** (see [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md) §1).
 
-MCP is not a research contribution; it is a means of **standardizing the tool interface**. The orchestrator, the ReAct baseline, and external clients all see the same 5 tools.
+MCP is not a research contribution; it is a means of **standardizing the tool interface**. In the plan, the orchestrator, the ReAct baseline, and external clients all see the same 5 tools.
 
 | Tool | Input | Output |
 |---|---|---|
@@ -197,7 +246,7 @@ MCP is not a research contribution; it is a means of **standardizing the tool in
 | `query_knowledge_graph` | `{entities, relation, max_hops}` | `{paths, nodes, edges, template_id}` |
 | `verify_evidence` | `{claim, evidence[]}` | `{supported, coverage, conflicts[]}` |
 
-Each tool fixes its input/output JSON schema. **The schema is the contract**: the orchestrator does not change even when a tool implementation does.
+In the plan, each tool fixes its input/output JSON schema, and **the schema is the contract**: the orchestrator does not change even when a tool implementation does.
 
 ---
 
@@ -211,21 +260,21 @@ Each tool fixes its input/output JSON schema. **The schema is the contract**: th
 
 | Role | Default (embedded) | Optional (server) |
 |---|---|---|
-| Structured | SQLite (read-only connection) | PostgreSQL |
-| Vector | Qdrant **local mode** (`path=`) | Qdrant server |
+| Structured | SQLite (read-only connection) | — (PostgreSQL was planned, never wired in) |
+| Vector | NumPy array in memory (cached as `.npy`) | — (Qdrant was planned, never wired in) |
 | Graph | **Ladybug** (openCypher, embedded) | Neo4j (unverified) |
 
 **Rationale** — Running immediately after `pip install` with no external server is the practical precondition for reproducibility (there is no container runtime on the dev box).
 
 **Graph backend history (correction)** — The initial design used Kùzu and stated that "since it is openCypher, Kùzu↔Neo4j query strings are shared, and the swap cost is 2 connection functions", but **neither claim was true**. (1) Kùzu's upstream was archived in 2025-10, so we moved to the successor fork **Ladybug 0.18**. (2) Even with shared openCypher, queries do not port as-is: schema DDL is mandatory, shortest-path syntax differs, and walk/trail semantics differ. We therefore **fix the backend to Ladybug alone** and mark Neo4j as "unverified; switching would require rewriting the Graph Agent". This correction is itself an instance of technical risk identification.
 
-**Consequence** — After `pip install -r requirements.txt`, building the three stores with `scripts/build_*.py` makes the whole pipeline run locally. Since Ladybug is used only for traversal and 2-hop queries, the absence of the Neo4j ecosystem (APOC/GDS) has no impact.
+**Consequence** — After `pip install -r requirements.txt`: collect the data over the network with `scripts/fetch_kdca_edw.py` (it reads the committed `data/raw/code_grade.json`) and `scripts/fetch_law.py` (with a `LAW_OC` key), build the stores with `scripts/build_sqlite.py`, `scripts/build_document_chunks.py` and `scripts/build_graph.py` (`data/disease_hub.csv` is committed; rebuilding it with `scripts/build_disease_hub.py` needs `data/law/law_grade_diseases.json`, which no script in this repository produces; `scripts/build_graph.py` fails if `data/graph/idc.kuzu` already exists, a known bug), and run `HF_HUB_OFFLINE=0 python src/rca/tools/docs.py` once so that the embedding and reranker models download (`src/rca/tools/docs.py` defaults to offline mode). Retrieval and the evaluation then run locally; the demo server also calls its LLM endpoint (`RCA_LLM_BASE`), which may be remote. Since Ladybug serves only one-hop template lookups and the list of disease names (which the SQL parser also uses), the absence of the Neo4j ecosystem (APOC/GDS) has no impact.
 
 ---
 
 ## 8. Observability — trace JSONL (**the core of this architecture**)
 
-1 tool call = 1 JSONL line. Every quantitative result in the paper comes out of this file.
+1 tool call = 1 JSONL line. The routing and abstention metrics are computed from this file joined with the gold labels; the confidence intervals, Holm tests and Shapley values are computed from them by separate scripts in `eval/`, and store and corpus counts and the gold re-derivation (58/60) come from the data files.
 
 ```json
 {
@@ -298,7 +347,7 @@ Conflating the two contaminates the SQL invalid query rate with cases where "the
 | MCP call overhead | median `latency_ms` per `tool` |
 | Retry / failure rate | `retry`, `ok` |
 
-**As long as this table holds, no experiment has to be re-run.** If a new metric is needed, just read the logs again.
+**In the plan, as long as this table holds, no experiment has to be re-run.** The shipped traces and gold set do not hold it: SQL execution accuracy and the retrieval, path, citation and CLARIFY rows need trace fields or gold labels that do not exist (see the banner), so those metrics would need new runs that log those fields, new labels (only 66 held-out items carry an article label), and, for CLARIFY, a code path that emits it; the share of failed SQL tool calls can be counted from `ok`/`error` but is not reported (in the shipped traces every failed call is an `OUT_OF_SCHEMA` rejection).
 
 ---
 
@@ -316,14 +365,14 @@ cross-source numeric mismatch → ABSTAIN(SOURCE_CONFLICT)
 missing required qualifier  → CLARIFY
 ```
 
-> We **add `BUDGET_EXCEEDED`** to the 7 abstention reasons in §7.8 of the research plan. Budget exhaustion does occur in practice, and
+> We **add `BUDGET_EXCEEDED`** to the 7 abstention reasons of the v1 research plan (not in this repository). Budget exhaustion does occur in practice, and
 > without a code of its own it gets mixed into `INSUFFICIENT_EVIDENCE` and distorts the error analysis.
 
 ---
 
 ## 10. Security Boundary (no-cut zone)
 
-The SQL path is the only point where user input reaches the DB. Everything below is mandatory.
+As designed, the SQL path is the only point where user input reaches the relational DB, and everything below is mandatory. Question-derived input also reaches the other two stores: document retrieval embeds the question as written and searches BM25 with its tokens, and the graph path binds question-derived values as Cypher parameters. As built, the PostgreSQL role, the PII column blocklist and the statement timeout are not built, and the only row cap is `LIMIT 500` on the `raw` shape, which the orchestrator never requests.
 
 | Control | Implementation |
 |---|---|
@@ -336,7 +385,7 @@ The SQL path is the only point where user input reaches the DB. Everything below
 | Resource limits | statement timeout, enforced `LIMIT` ceiling, result row cap |
 | Cypher | templates first. On free-form generation, write clauses (`CREATE/MERGE/DELETE/SET`) are blocked |
 
-**Output disclaimer** — Responses from this system are **not** insurance, financial, or legal **advice**. This is displayed at all times in the response payload and the demo UI.
+**Output disclaimer** — Responses from this system are **not** medical or legal **advice**. It is included in every successful `/query` response and shown on each result card of the demo UI.
 
 ---
 
@@ -410,11 +459,13 @@ Condition list: `doc_only` · `sql_only` · `graph_only` · `always_all` · `rea
 
 ## 13. Reproducibility
 
+As designed. There is no dev split and no tuning on dev (a separate 150-item held-out set exists; see the banner), and no trace line records a snapshot date.
+
 - `temperature=0`, `seed=0` fixed; model ID + snapshot date recorded on every trace line
 - Thresholds (τ), hybrid weights (α), and the chunking mode are tuned **on the dev split only**; test is run once
 - Data split **dev 20% / test 80%** (no fine-tuning → no train split)
 - For documents whose originals cannot be redistributed, we release only the URL, hash, collection script, and preprocessing code
-- 1-line command reproduction: `python -m rca.run --system proposed --split test`
+- 1-line command reproduction (planned, not built): `python -m rca.run --system proposed --split test`. In `eval/runs/`, `no_abstain` was written by `PYTHONPATH=src python eval/run_eval.py` (run_id `eval`) and the other 32 files (`proposed`, five `loo_*`, 26 `shap5_*`) by `eval/shapley.py` (run_id `shapley`; `--game 5` runs the 32-configuration lattice, the default is a 16-configuration game). The stress-set traces (`eval/runs_confirmation/`) come from `eval/run_confirmation.py` and the held-out traces (`eval/go_no_go/runs_v1/`) from `eval/go_no_go/run_heldout_suite_v1.py`; `python eval/make_results.py` rebuilds `eval/RESULTS.md` from the traces, the gold labels and the analysis JSON files
 
 ---
 
@@ -436,14 +487,14 @@ route-compose-abstain/
 │   ├── tools/{schema,sql,docs,graph,verify}.py
 │   ├── mcp_server.py              # exposes the 5 tools      ← v0.2, not shipped
 │   ├── policy.py                  # ANSWER / CLARIFY / ABSTAIN
-│   ├── demo.py                    # stub tool wiring check   ← works
+│   ├── demo.py                    # wiring check with insurance-domain stub tools
 │   └── api.py                     # FastAPI demo
 ├── data/
 │   ├── raw/ structured/ docs/ graph/
 ├── eval/
 │   ├── qa/                        # gold JSONL (single author; κ protocol not run)
 │   ├── runs/                      # trace JSONL
-│   ├── analyze.py                 # trace → metric tables/figures  ← works
+│   ├── analyze.py                 # metrics for the stub demo's traces only (evaluation: analyze_eval.py, make_results.py)
 │   └── RESULTS.md
 ├── deploy/                        # Dockerfile, compose (when server mode is selected)
 ├── scripts/                       # collection, indexing, graph construction
@@ -457,7 +508,7 @@ route-compose-abstain/
 Auth/multi-tenancy · store plugin registry · streaming responses · cache layer · conversation history management ·
 k8s manifests · frontend framework · a home-grown abstraction layered on LangChain · model fine-tuning/LoRA · multimodal/VLM paths.
 
-The Dockerfile + 3-service compose in `deploy/` satisfy the container operations requirement. Anything beyond that is used in neither the paper nor the demo.
+A Dockerfile + 3-service compose in `deploy/` was planned and is not built. Anything beyond that is used in neither the paper nor the demo.
 
 ---
 
@@ -465,11 +516,11 @@ The Dockerfile + 3-service compose in `deploy/` satisfy the container operations
 
 | # | Issue | When addressed |
 |---|---|---|
-| O1 | ~~finalize the 2-annotator protocol for route labels + κ measurement~~ — not run: single author. Replaced by rule-based re-derivation (`eval/gold_rederive.py`, agreement 58/60) | superseded |
-| O2 | finalize the generation rules for contrastive unanswerables | **before** data construction (mandatory) |
+| O1 | ~~finalize the 2-annotator protocol for route labels + κ measurement~~ — not run: single author. The answerability labels are re-derived by rule (`eval/gold_rederive.py`, agreement 58/60); the route labels have no second check | superseded |
+| O2 | finalize the generation rules for contrastive unanswerables | **before** data construction (mandatory) — not followed by the shipped 60 items (see the banner of docs/RESEARCH_PLAN_v2.md) |
 | O3 | knowledge graph construction method (rules / LLM extraction / manual) and the triple sample audit procedure | Step 1 |
 | O4 | select the judge for Faithfulness and Evidence Coverage + measure human agreement (n≥100) | Step 3 |
 | O5 | choose the abstention threshold calibration method (temperature scaling vs quantile) | Step 3, on dev |
 | O6 | select candidate Korean cross-encoder rerankers | Step 2 |
 
-O1 and O2 **cannot be undone once data construction starts.** They are finalized before any code.
+O1 and O2 **cannot be undone once data construction starts.** They were meant to be fixed before data construction: O1 was superseded (single author), and the shipped 60 items do not follow the O2 twin rules.

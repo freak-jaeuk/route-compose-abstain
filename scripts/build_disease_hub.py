@@ -1,11 +1,11 @@
 """조인 허브 구축 — 세 스토어를 잇는 disease_type 마스터.
 
 감염병예방법 제2조의 급수별 감염병 목록(문서·그래프 쪽)과
-질병청 통계 코드(SQL 쪽)를 질병명으로 조인한다. 이 파일 하나가
-"결핵"(법 조문)과 "결핵"(통계 컬럼)이 같은 엔티티임을 보장한다 — COMPOSITE의 전제.
+질병청 통계 코드(SQL 쪽)를 질병명으로 조인해, 통계 질병마다 법정 급수를 붙인다.
+법 조문의 질병명 자체는 저장하지 않는다. 통계 포털에 없는 질병(예: 결핵)은 허브에도 없다.
 
 입력:
-  data/law/law_grade_diseases.json   {제1급감염병: [질병명...], ...}  (법 제2조 규칙 파싱)
+  data/law/law_grade_diseases.json   {제1급감염병: [질병명...], ...}  (법 제2조 목록. 이 파일을 만드는 코드는 저장소에 없다)
   data/raw/code_grade.json           {NA0001: {grade, name}, ...}     (통계 포털 코드)
 출력:
   data/disease_hub.csv   disease · law_grade · stat_code · stat_grade · surveillance · matched

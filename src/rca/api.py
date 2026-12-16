@@ -1,7 +1,9 @@
 """FastAPI 데모 — 다중 소스 질의응답 엔드포인트.
 
 모델·DB 로드가 비싸므로 Agents를 lifespan에서 1회 로드해 재사용한다.
-Qdrant local·그래프 DB가 단일 프로세스 락을 쓰므로 workers=1로 기동한다.
+workers=1로 기동한다 — 워커마다 임베딩·리랭커 모델을 따로 올리지 않도록, 그리고 data/runs/api.jsonl 에 쓰는
+프로세스가 하나이도록. qid(api_NNNNN)는 프로세스별 카운터라 한 서버 수명 안에서만 유일하다 — 재기동하면
+api_00001 부터 같은 파일(run_id="api")에 다시 덧붙는다.
 엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서).
 
 기동:  PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1

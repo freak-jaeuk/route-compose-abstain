@@ -1,18 +1,19 @@
 """그래프 스토어 구축 — 감염병 법령 지식그래프 (ladybug, 임베디드 openCypher).
 
-그래프를 LLM으로 만들지 않는다. 조문 간 관계가 규칙으로 추출 가능하므로
-재현성이 높고 "LLM이 만든 부정확한 그래프"라는 비판을 원천 차단한다.
+그래프를 LLM으로 만들지 않는다. 조문 간 인용을 정규식으로 뽑으므로 같은 입력에서 같은 그래프가 나온다.
+정규식이 맞다는 보장은 아니다(다른 법의 인용이 이 법 조문에 걸리고, 목록·범위 안에서 '법' 없이 적힌 조문 번호는 못 잡는다 —
+docs/IMPLEMENTATION.md §7).
 
 노드:  Article(법·시행령 조문) · DiseaseType(감염병) · Grade(급수)
-엣지:  (시행령 Article)-[:DELEGATES_TO]->(법 Article)   시행령 본문 "법 제N조" 위임
+엣지:  (시행령 Article)-[:DELEGATES_TO]->(법 Article)   시행령 본문의 "법 제N조" 인용(위임인지·이 법인지는 보지 않는다)
        (DiseaseType)-[:CLASSIFIED_AS]->(Grade)          법 제2조 급수 분류
        (DiseaseType)-[:DEFINED_IN]->(법 제2조 Article)  정의 근거
 
-문서 검색이 위계를 판정하지 못하는 질의(예: "제3급감염병 신고의 시행령 위임")를
-2-hop 순회로 답한다.
+문서 검색이 위계를 판정하지 못하는 질의(예: "제8조의2가 시행령에 위임한 규정")를
+DELEGATES_TO 1-hop 조회로 답한다(문서 스토어에는 시행령이 없다).
 
 입력:  data/law/{idc_law,idc_enforce}.json · data/disease_hub.csv
-출력:  data/graph/idc.kuzu (디렉터리)
+출력:  data/graph/idc.kuzu (단일 파일 — 이미 있으면 아래 shutil.rmtree 가 실패하므로 지우고 돌린다, 알려진 버그)
 
 용례:  python scripts/build_graph.py
 """
@@ -136,12 +137,12 @@ def main() -> None:
     print(f"노드: Article {n_art} (법 {len(law)}+시행령 {len(enf)}), DiseaseType {len(hub)}, Grade 4")
     print(f"엣지: DELEGATES_TO {n_deleg} (dangling {dangling} 제외), CLASSIFIED_AS {n_cls}, DEFINED_IN {n_def}")
 
-    # 샘플 2-hop: 제8조의2를 위임받은 시행령 조문
+    # 샘플 1-hop: 제8조의2를 인용한 시행령 조문 (출력은 3개까지)
     r = con.execute("MATCH (e:Article)-[:DELEGATES_TO]->(a:Article {no:'제8조의2'}) RETURN e.no, e.title LIMIT 3")
     hits = []
     while r.has_next():
         hits.append(r.get_next())
-    print(f"2-hop 예(제8조의2 위임): {hits}")
+    print(f"1-hop 예(제8조의2 인용): {hits}")
     print(f"→ {DB.relative_to(ROOT)}")
 
 

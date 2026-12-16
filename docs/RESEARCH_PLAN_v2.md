@@ -3,12 +3,29 @@
 This document covers what changed from v1 and **the two protocols that must be fixed before data construction**.
 The system design lives in [ARCHITECTURE_v1.md](../ARCHITECTURE_v1.md) and is not repeated here.
 
-> **Status: planned, and one protocol was not run.** The two-annotator labelling with Cohen's κ
+> **Status: planned; neither protocol (§3, §4) was run as written.** The two-annotator labelling with Cohen's κ
 > (§3.2) requires a second annotator this project does not have. What shipped instead is a
-> rule-based re-derivation of the gold labels from the raw sources
-> (`eval/gold_rederive.py`, agreement 58/60), which is a weaker substitute and is reported as
-> such in the paper's Limitations. Read §3.2 as design intent, not as a description of the
-> evaluation set in `eval/qa/gold.jsonl`.
+> rule-based re-derivation of the answerable/unanswerable label only, from the built SQLite store and
+> document chunks (`eval/gold_rederive.py`, agreement 58/60), which is a weaker substitute and is reported as
+> such in the paper's Limitations; the route labels have no second check. Read §3.2 as design intent, not as a description of the
+> evaluation set in `eval/qa/gold.jsonl`. The §4 twin rules were not followed either: 6 of the 16
+> unanswerable items carry `twin_of` (37.5%, against the ≥60% target), only one of the six is within
+> 2 eojeol of its original, and the 60 items have no dev/test split and no AMBIGUOUS item. The cluster bootstraps
+> use a separate hand-made pairing of variant items that agrees with `twin_of` on 2 of its 6 pairs.
+>
+> Other differences from what shipped: the evaluation set has 60 items (44 answerable + 16
+> unanswerable), not 400 (§5). Two sets were added later: a 100-item rule-labelled stress set
+> (`eval/qa/confirmation.jsonl`) and a 150-item held-out set generated from templates (`eval/qa/make_heldout_v1.py`). §6 did not run as planned: of the 8 conditions only `proposed` ran,
+> with the rule router; of the 5 ablations only Remove Abstention ran (as abstention OFF). The
+> shipped evaluation adds leave-one-trigger-out conditions and a 32-configuration Shapley lattice,
+> all without LLM calls, and reports neither tokens per query nor p95 latency. In
+> [eval/RESULTS.md](../eval/RESULTS.md) the paired bootstrap CIs and the Holm p-values use
+> B=10,000 and the Shapley cluster CIs use B=6,000; Holm is applied over the 7 difference tests
+> reported there, not over the 3-metric family of §6. §6 names AURC as the primary metric (already in the version committed before the 60 gold items), but the
+> shipped headline is risk at the operating point; on AURC, abstention ON is worse (0.146 against 0.114 for OFF).
+> The M7 knowledge-graph audit and the M9 faithfulness judge (§2) were not built. The insurance examples in §4 come from an
+> earlier insurance-domain draft (the shipped data is infectious-disease statistics and statutes);
+> the shipped disclaimer says the output is not medical or legal advice (§8).
 
 ---
 
@@ -111,7 +128,7 @@ Rules:
 
 Split: **dev 80 / test 320.** Thresholds, weights, prompts, and chunking are tuned on dev only; test is run 1 time.
 
-The gold schema is the same as v1, with `twin_of`, `route_label_a`, `route_label_b` (the raw labels from the 2 annotators), and `gold_abstain_reason` added.
+Planned: the gold schema is the same as v1, with `twin_of`, `route_label_a`, `route_label_b` (the raw labels from the 2 annotators), and `gold_abstain_reason` added. (Shipped: `eval/qa/gold.jsonl` has one `route_label` per item, `twin_of` on 6 items and `gold_abstain_reason` on 15.)
 
 ---
 
@@ -158,8 +175,8 @@ If only 3 weeks are available, the reduced version: 200 items (including 40 twin
 - We leave open the possibility that routing contributes more to **cost, latency, and wrong-answer reduction** than to accuracy.
 - Even if the proposed method is worse than the baselines, we report the per-route failure causes and the risk–coverage analysis.
 - We use public data only; no personal contract information and no non-public corporate data.
-- **Added**: we report κ before label adjudication. We do not report only the post-adjudication number.
-- **Added**: both the demo and the paper state explicitly that system outputs are not insurance, financial, or legal advice.
+- **Added (not done: one annotator, no κ)**: report κ before label adjudication, not only the post-adjudication number.
+- **Added**: both the demo and the paper state explicitly that system outputs are not insurance, financial, or legal advice (insurance-draft wording; the shipped demo says the output is not medical or legal advice).
 
 ---
 

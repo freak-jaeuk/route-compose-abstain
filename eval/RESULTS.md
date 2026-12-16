@@ -81,7 +81,7 @@ The conflation is recursive: our own first classifier reproduced it one level up
 ## Reproducibility
 
 ```
-python eval/check_paper_numbers.py   # every printed number, re-derived from eval/runs
+python eval/check_paper_numbers.py   # a fixed list of printed numbers, checked against the traces, gold and JSONs
 python eval/make_results.py --check  # this file is current
 ```
 `check_paper_numbers.py` is the authority. If it and this file disagree, this file is stale.

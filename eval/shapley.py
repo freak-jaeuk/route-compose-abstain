@@ -10,11 +10,14 @@ Shapley 값은 그 상호작용을 정면으로 다룬다: 각 트리거의 기�
 
   φ_i = Σ_{S ⊆ N\\{i}}  |S|!(n−|S|−1)!/n!  ·  [v(S∪{i}) − v(S)]
 
-v(S) = 트리거 집합 S만 켰을 때의 answerability risk. 나머지 4개 트리거
-(router confidence, SQL execution, source conflict, budget)는 모든 조건에서 켜 둔다 —
-분해 대상은 논문이 다루는 4개다. φ가 음수면 그 트리거가 risk를 낮춘다(= 도움이 된다).
+v(S) = 트리거 집합 S 와 게임 밖 트리거를 켰을 때의 answerability risk. 게임 밖 트리거는 모든 조건에서 켜 둔다:
+기본값인 4인 게임은 4개(router confidence, SQL execution, source conflict, budget), README·eval/RESULTS.md 의
+수치인 5인 게임(--game 5, router confidence 까지 분해)은 3개(SQL execution, source conflict, budget)다. φ가 음수면 그 트리거가 Shapley 가중 평균으로 risk를 낮춘다.
+특정 조합에서는 올릴 수도 있다: 5인 게임에서 router 는 φ<0 이지만 E 에 더하면 risk 가 0.098 → 0.114 로 오른다.
 
-용례:  python eval/shapley.py          # 없는 조건은 실행하고, 다 있으면 계산만
+용례:  python eval/shapley.py          # 없는 조건은 실행하고, 다 있으면 계산만 (기본값: 대체된 4인 게임, 16조건 — eval/runs 에
+                                       #   shap_*.jsonl 이 없어 11조건 660문항을 새로 돌리고 커밋된 eval/shapley.json 을 덮어쓴다)
+       python eval/shapley.py --game 5 # 5인 게임(32조건, eval/shapley5.json) — README·eval/RESULTS.md 의 수치
        python eval/shapley.py --dry    # 무엇을 실행해야 하는지만 본다
 """
 
@@ -41,8 +44,8 @@ OUT = ROOT / "eval/shapley.json"
 # 분해 대상. 순서 고정 — 조건 이름이 이 순서에 의존한다.
 #
 # game=4 는 실행 게이트 4개만 분해한다. router confidence 게이트가 항상 켜져 있어서
-# privacy 질의를 대신 잡기 때문에 privacy 의 φ가 인위적으로 0이 되고, v(∅)=0.174 도
-# OFF 조건(0.267)과 일치하지 않는다 — 게임 밖 플레이어가 남아 있다는 뜻이다.
+# privacy 질의를 대신 잡기 때문에 privacy 의 φ가 인위적으로 0이 되고, v(∅) 도
+# OFF 조건과 일치하지 않는다 — 게임 밖 플레이어가 남아 있다는 뜻이다.
 #
 # game=5 는 이 벤치마크에서 실제로 발화하는 5개를 전부 넣는다. 나머지 3개
 # (SQL_EXECUTION_FAILURE, SOURCE_CONFLICT, BUDGET_EXCEEDED)는 60문항 중 한 번도
@@ -58,7 +61,8 @@ SHORT = {"INSUFFICIENT_EVIDENCE": "E", "PRIVACY_RESTRICTED": "P",
          "OUT_OF_SCHEMA": "S", "GRAPH_PATH_NOT_FOUND": "G",
          "LOW_ROUTER_CONFIDENCE": "R"}
 
-# main() 이 --game 으로 다시 채운다. 모듈 로드 시점 기본값은 논문의 4인 게임.
+# main() 이 --game 으로 다시 채운다. 모듈 로드 시점 기본값은 4인 게임이다(대체됨 — README·RESULTS 의
+# 수치는 --game 5; 커밋된 eval/shapley.json 은 스토어 재구축 전 결과).
 PLAYERS, SUFFIX = _GAMES[4][0], _GAMES[4][1]
 ALWAYS_ON = frozenset(ALL_TRIGGERS) - frozenset(PLAYERS)
 
@@ -101,7 +105,8 @@ def risk_of(runs, gold) -> float:
 
 
 def done_qids(path: Path) -> set:
-    """그 조건에서 **끝까지 간** 질의들. 종료줄(_run)이 있는 것만 센다."""
+    """종료줄(_run)이 있는 질의들. 예외로 끝난 질의도 verdict 없는 _run 줄을 남겨 여기 들어가고,
+    risk_of 는 그것을 답하지 않은 것으로 센다(알려진 버그, docs/IMPLEMENTATION.md §7)."""
     if not path.exists():
         return set()
     return {json.loads(l)["qid"] for l in path.read_text(encoding="utf-8").splitlines()
@@ -136,7 +141,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--game", type=int, choices=sorted(_GAMES), default=4,
-                    help="분해할 플레이어 수. 4=논문의 실행 게이트만, 5=이 벤치마크에서 발화하는 전부")
+                    help="분해할 플레이어 수. 4=실행 게이트 4개(대체된 예전 게임), 5=이 벤치마크에서 발화하는 전부(README·RESULTS 의 수치)")
     ap.add_argument("--shard", default=None, metavar="i/k",
                     help="조건 목록을 k등분해 i번째만 실행하고 종료. 조건별로 파일이 갈리므로 "
                          "샤드끼리 겹치지 않는다. 집계는 --shard 없이 한 번 더 부르면 된다.")
@@ -211,7 +216,7 @@ def main() -> None:
 
     loo = {p: v[frozenset(PLAYERS)] - v[frozenset(PLAYERS) - {p}] for p in PLAYERS}
 
-    print(f"\nv(∅) = {v[frozenset()]:.4f} (4개 전부 끔), "
+    print(f"\nv(∅) = {v[frozenset()]:.4f} ({len(PLAYERS)}개 전부 끔), "
           f"v(N) = {v[frozenset(PLAYERS)]:.4f} (전부 켬)\n")
     print("| 트리거 | Shapley φ | leave-one-out Δ | 차이 |")
     print("|---|---|---|---|")
