@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 
 # 데이터·인덱스·산출물
+eval/out/
 data/raw/*
 data/structured/*.db
 data/graph/*.kuzu/

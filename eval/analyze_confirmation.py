@@ -1,18 +1,39 @@
 """확인셋을 **층별로** 본다. 감사셋과 풀링하지 않는다.
 
-두 셋은 답변가능 비율이 다르다(감사셋 43/60, 확인셋 50/104). 그래서 risk·precision 처럼
+두 셋은 답변가능 비율이 다르다(감사셋 44/60, 확인셋 60/100). 그래서 risk·precision 처럼
 유병률에 민감한 지표를 두 셋 사이에서 빼면 의미가 없다. 여기서 묻는 건 하나다:
 감사셋이 건드리지 않은 슬롯에서도 **게이트가 옳은 이유로 발화하는가**.
+
+용례:  python eval/analyze_confirmation.py [trace 폴더]   # 없으면 커밋된 기준선 eval/runs_confirmation.
+       상대 경로는 저장소 루트 기준. 요약 JSON 은 기준선이면 eval/confirmation_summary.json,
+       다른 폴더면 그 폴더의 confirmation_summary.json 에 쓴다(커밋된 요약을 덮지 않게). 그래서 그 폴더는
+       러너의 --out 과 같은 규칙을 따른다(rca.trace.analysis_paths).
 """
-import json, collections
+import json, collections, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+from rca.trace import analysis_paths, read_traces  # noqa: E402
+RUNS, OUT = analysis_paths(sys.argv[1] if len(sys.argv) > 1 else None,
+                           "eval/runs_confirmation", "eval/confirmation_summary.json", root=ROOT)
 items = {x["qid"]: x for x in (json.loads(l) for l in open(ROOT / "eval/qa/confirmation.jsonl"))}
+rows, corrupt = read_traces(RUNS)
+if corrupt:
+    print(f"⚠ 깨진 줄 {len(corrupt)}")
+other = sorted({r.get("qid") for r in rows} - set(items) - {None}, key=str)   # 폴더의 모든 줄
+if other:
+    sys.exit(f"{RUNS}: 확인셋 문항이 아닌 qid {len(other)}개가 있다(예: {', '.join(map(str, other[:3]))}) — " + (
+        "커밋된 기준선이 온전하지 않다(git status 로 확인하라)" if RUNS == ROOT / "eval/runs_confirmation" else
+        "다른 문항 세트의 trace 다. 60문항 gold 는 eval/analyze_eval.py, held-out 은 "
+        "eval/go_no_go/analyze_heldout_v1.py --runs 로 분석한다"))
 def load(n):
-    p = ROOT / f"eval/runs_confirmation/{n}.jsonl"
-    return {r["qid"]: r for r in (json.loads(l) for l in open(p)) if r.get("tool") == "_run"}
+    p = RUNS / f"{n}.jsonl"
+    if not p.is_file():   # 없는 조건은 아래 미완 검사가 알린다
+        return {}
+    return {r["qid"]: r for r in read_traces(p)[0] if r.get("tool") == "_run"}   # 깨진 줄은 위에서 센다
 P, O = load("proposed"), load("no_abstain")
-assert len(P) == len(items) == len(O), f"미완: {len(P)}/{len(items)}/{len(O)}"
+if not len(P) == len(items) == len(O):   # assert 가 아니다: python -O 에서도 미완 폴더로 계산하지 않는다
+    sys.exit(f"미완: {RUNS} 에 proposed {len(P)}, no_abstain {len(O)} / 확인셋 {len(items)}문항")
 
 print(f"{'stratum':24s} {'n':>3s} {'gold':>5s} {'answered':>8s} {'correct':>8s}  주 사유코드")
 print("-" * 88)
@@ -45,4 +66,4 @@ if fr:
 json.dump({"n": len(items), "per_stratum_correct": tot["correct"],
            "harmful_full_policy": len(harmP), "harmful_off": len(harmO),
            "false_refusals": len(fr)},
-          open(ROOT / "eval/confirmation_summary.json", "w"), indent=1)
+          open(OUT, "w"), indent=1)

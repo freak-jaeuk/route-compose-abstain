@@ -117,7 +117,7 @@ def _assert_complete(by, gold):
     for system, rs in by.items():
         n = len(rs) if isinstance(rs, list) else len(rs)
         if n != len(gold):
-            raise SystemExit(f"INCOMPLETE: {system} has {n}/{len(gold)} queries — rerun eval/run_eval.py")
+            raise SystemExit(f"INCOMPLETE: {system} has {n}/{len(gold)} queries in eval/runs — 커밋된 기준선이 온전하지 않다(git status 로 확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다")
 
 def main() -> None:
     ap = argparse.ArgumentParser()

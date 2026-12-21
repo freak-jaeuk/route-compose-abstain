@@ -161,7 +161,7 @@ def main() -> None:
     FIGS.mkdir(parents=True, exist_ok=True)
     gold, by = load()
     if not by:
-        sys.exit("trace 없음 — eval/run_eval.py 먼저")
+        sys.exit("trace 없음: eval/runs — 커밋된 기준선이 온전하지 않다(git status 로 확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다")
     for name, runs in sorted(by.items()):
         cov, risk, aurc = risk_coverage(runs, gold)
         ans = [r for r in runs if r.get("verdict") == "ANSWER"]

@@ -57,15 +57,22 @@ PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 
 # 3) Evaluation: 60 items × 6 conditions (abstention ON/OFF + 4 leave-one-out).
 #    No LLM is called: rule router, answer generation off.
-#    run_eval.py resumes per item: with the committed traces in eval/runs/ it re-runs no query, but it
-#    first loads the document chunks and the graph from step 1 (and the embedding model if the chunk
-#    embeddings are not cached yet).
-PYTHONPATH=src python eval/run_eval.py
-python eval/analyze_eval.py
+#    The committed traces (eval/runs/ and the other trace folders under eval/) are a read-only baseline.
+#    run_eval.py writes only to the folder given by --out (relative paths start at the repository root).
+#    Inside this repository it accepts only folders under eval/out/ (ignored by git); it also refuses a
+#    folder of another checkout that holds committed files and a folder with a linked file directly in it
+#    (docs/IMPLEMENTATION.md lists the rules and the paths they miss; inside a git checkout it needs git 2.12 or newer).
+#    Within its --out folder it resumes per item
+#    (eval/shapley.py can share the folder; the other runners need their own). It first loads the document
+#    chunks and the graph from step 1 (and the embedding model if the chunk embeddings are not cached yet).
+PYTHONPATH=src python eval/run_eval.py --out eval/out/run1
+python eval/analyze_eval.py eval/out/run1   # with no argument it reads the committed eval/runs/
 
 # check_paper_numbers.py needs only committed files (traces, gold labels, analysis JSONs). Checks that
 # need locally built data (the structured store and document chunks, the raw statistics CSVs) are
-# reported as skipped when those files are absent.
+# reported as skipped when those files are absent. CI (.github/workflows/checks.yml) runs it on every
+# push and pull request, together with make_results.py --check, the self-checks of src/rca/state.py,
+# src/rca/trace.py and src/rca/tools/sql.py, and a byte-compile of src/, eval/ and scripts/.
 python eval/check_paper_numbers.py
 ```
 

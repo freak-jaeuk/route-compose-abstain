@@ -1,6 +1,6 @@
 """Held-out suite runner — heldout_v1.jsonl(150문항) × 33조건.
 
-기존 eval/run_eval.py·shapley.py 는 gold.jsonl(60)과 eval/runs 를 하드코딩하므로
+기존 eval/run_eval.py·shapley.py 는 gold.jsonl(60)을 하드코딩하므로
 이 어댑터가 같은 런타임(run_query)을 held-out 세트로 돌린다. 기존 스크립트는 건드리지 않는다.
 
 조건 = no_abstain(전 트리거 OFF) + 5-게이트 연합 2^5 = 32 (전체 연합 = proposed).
@@ -10,9 +10,14 @@
 
 LLM 없음(use_llm=False, generate=False) — 라우팅은 규칙, 검색은 실제 BM25/BGE/reranker(CPU).
 
-용례:  PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py            # 전 조건 순차
-       ... --only proposed --limit 10                                         # 스모크
-       ... --list                                                             # 조건 나열
+trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/go_no_go/runs_v1 과 그 안의 폴더는 읽기 전용이라
+거부한다(rca.trace.out_dir; 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2). 같은 폴더에서는 문항 단위로 이어서 돈다(eval/run_eval.py 와 같은 규칙, 같은 알려진 버그).
+다른 문항 세트의 trace 가 이미 든 폴더는 거부한다(rca.trace.out_dir).
+
+용례:  PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py --out eval/out/<이름>   # 전 조건 순차
+       ... --out eval/out/<이름> --only proposed --limit 10                               # 스모크
+       ... --list                                                                          # 조건 나열
+       python eval/go_no_go/analyze_heldout_v1.py --runs eval/out/<이름>
 """
 
 from __future__ import annotations
@@ -27,10 +32,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from rca.orchestrator import ALL_TRIGGERS, Agents, run_query  # noqa: E402
-from rca.trace import Tracer  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
 
 HELDOUT = ROOT / "eval/qa/heldout_v1.jsonl"
-RUNS = ROOT / "eval/go_no_go/runs_v1"
 
 PLAYERS = ["INSUFFICIENT_EVIDENCE", "PRIVACY_RESTRICTED",
            "OUT_OF_SCHEMA", "GRAPH_PATH_NOT_FOUND", "LOW_ROUTER_CONFIDENCE"]
@@ -55,40 +59,46 @@ def conditions() -> list[tuple[str, frozenset]]:
     return out
 
 
-def done_qids(path: Path) -> set:
-    if not path.exists():
-        return set()
-    return {json.loads(l)["qid"] for l in path.read_text(encoding="utf-8").splitlines()
-            if l.strip() and '"_run"' in l}
-
-
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--out", metavar="DIR",
+                    help="trace 를 쓸 폴더(--list 가 아니면 필수, 상대 경로는 저장소 루트 기준). 이 저장소 안에서는 "
+                         "eval/out 아래만 받는다(커밋된 기준선 eval/go_no_go/runs_v1 은 읽기 전용). 예: eval/out/heldout1")
     ap.add_argument("--only", default=None, help="쉼표로 구분한 조건 이름들만")
     ap.add_argument("--limit", type=int, default=None, help="앞 N문항만 (스모크)")
     ap.add_argument("--stride", type=int, default=None,
                     help="k문항마다 1개 (스모크를 계열 전체에 걸치게)")
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
+        sys.stdout.reconfigure(errors="backslashreplace")
 
     gold = [json.loads(l) for l in HELDOUT.read_text(encoding="utf-8").splitlines() if l.strip()]
-    if args.stride:
+    qids = {g["qid"] for g in gold}   # --limit·--stride 와 무관하게 held-out 전체
+    if args.stride is not None and args.stride < 1 or args.limit is not None and args.limit < 1:
+        ap.error("--stride 와 --limit 는 1 이상")
+    if args.stride is not None:
         gold = gold[::args.stride]
-    if args.limit:
+    if args.limit is not None:
         gold = gold[:args.limit]
-    want = set(args.only.split(",")) if args.only else None
+    want = set(args.only.split(",")) if args.only is not None else None
+    unknown = sorted(want - {n for n, _ in conditions()}) if want is not None else []
+    if unknown:
+        sys.exit(f"조건 없음: {', '.join(map(repr, unknown))} (--list 로 조건을 본다)")
     conds = [(n, s) for n, s in conditions() if want is None or n in want]
     if args.list:
         for n, s in conds:
             print(f"{n:12s} on={sorted(SHORT.get(p, p[:4]) for p in s & frozenset(PLAYERS)) or '없음'}")
         return
-    if not conds:
-        sys.exit(f"조건 없음: {args.only}")
+    if not args.out:
+        ap.error("--out 이 필요하다 (예: --out eval/out/heldout1)")
+    runs = out_dir(args.out, qids, root=ROOT)   # 모델을 올리기 전에 거부한다
     print(f"held-out {len(gold)}문항 × 조건 {len(conds)}", flush=True)
 
     agents = Agents()   # 모델·DB 1회 로드 (CPU)
+    total = 0
     for name, abstain_on in conds:
-        out = RUNS / f"{name}.jsonl"
+        out = runs / f"{name}.jsonl"
         done = done_qids(out)
         todo = [g for g in gold if g["qid"] not in done]
         if not todo:
@@ -105,10 +115,12 @@ def main() -> None:
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
                             route_conf=st.route_conf, cited=st.cited)
-        print(f"  {name:12s} {len(todo)}문항 {time.perf_counter()-t0:.0f}s "
-              f"→ {out.relative_to(ROOT)}", flush=True)
+        total += len(todo)
+        print(f"  {name:12s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold) - len(todo)}문항 "
+              f"{time.perf_counter()-t0:.0f}s → {out}", flush=True)
 
-    print("\n분석: python eval/go_no_go/analyze_heldout_v1.py")
+    print(f"\n새로 실행한 문항 {total}")
+    print(f"분석: python eval/go_no_go/analyze_heldout_v1.py --runs {shell_arg(runs)}")
 
 
 if __name__ == "__main__":

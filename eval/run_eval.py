@@ -6,14 +6,19 @@
 - loo_*      : 거절 사유 하나만 끈 leave-one-trigger-out 4조건
 
 LLM 호출은 없다(use_llm=False, generate=False): 라우터는 규칙, 답변 생성은 끈다.
-SQL·문서·그래프 검색은 실제로 돈다. 문항 단위로 이어서 돈다: "_run" 문자열이 든 줄의 qid 는 건너뛴다.
+trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/runs 와 그 안의 폴더는 읽기 전용이라 거부한다(rca.trace.out_dir;
+다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2).
+SQL·문서·그래프 검색은 실제로 돈다. 같은 --out 폴더에서는 문항 단위로 이어서 돈다: "_run" 문자열이 든 줄의 qid 는 건너뛴다.
+eval/shapley.py 는 같은 60문항이라 같은 --out 을 함께 쓴다(그 폴더의 proposed·loo_* trace 를 재사용한다). 문항 세트가 다른 러너의 trace 가
+든 폴더는 거부한다(rca.trace.out_dir).
 예외로 끝난 문항에도 verdict 없는 `_run` 줄이 남아 건너뛰어지고, 강제로 죽은 문항은 도구 줄만 남아 재실행하면
 같은 qid 의 줄이 겹친다. 쓰다 잘린 줄은 감지하지 않는다: 잘린 위치에 따라 재개가 디코딩 오류로 멈추거나, 그대로 이어 가며
-다음 줄을 그 조각 뒤에 붙여 써서 모든 줄을 읽는 eval/make_results.py 같은 스크립트가 그 줄에서 멈춘다(알려진 버그,
-docs/IMPLEMENTATION.md §7).
+다음 줄을 그 조각 뒤에 붙여 쓴다. 그러면 분석 스크립트(모두 rca.trace.read_traces 로 읽는다)는 그 줄을 깨진 줄
+(⚠ 깨진 줄)로 따로 두어 거기 붙은 기록을 잃는다(알려진 버그, docs/IMPLEMENTATION.md §7).
 스크립트는 아무 줄도 지우지 않는다. 다시 돌리기 전에 잘린 줄과, verdict 있는 `_run` 줄이 없는 qid 의 줄을 손으로 지워라.
 
-용례:  PYTHONPATH=src python eval/run_eval.py
+용례:  PYTHONPATH=src python eval/run_eval.py --out eval/out/<이름>
+       python eval/analyze_eval.py eval/out/<이름>
 """
 
 from __future__ import annotations
@@ -24,11 +29,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rca.orchestrator import Agents, run_query  # noqa: E402
-from rca.trace import Tracer  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
-RUNS = ROOT / "eval/runs"
 
 from rca.orchestrator import ALL_TRIGGERS  # noqa: E402
 
@@ -50,27 +54,36 @@ CONDITIONS = [
 def main() -> None:
     import argparse, json
     ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, metavar="DIR",
+                    help="trace 를 쓸 폴더(상대 경로는 저장소 루트 기준). 이 저장소 안에서는 eval/out 아래만 받는다"
+                         "(커밋된 기준선 eval/runs 는 읽기 전용). 예: eval/out/run1")
     ap.add_argument("--only", default=None,
                     help="이 조건 하나만 실행. 셸에서 조건별로 순차 호출하면 "
                          "동시 실행에서 생기는 done-체크 경쟁 조건을 원천 차단한다.")
     args = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
+        sys.stdout.reconfigure(errors="backslashreplace")
+    conds = [c for c in CONDITIONS if args.only is None or c["name"] == args.only]
+    if not conds:
+        sys.exit(f"조건 없음: {args.only} (있는 조건: {', '.join(c['name'] for c in CONDITIONS)})")
     gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()]
+    runs = out_dir(args.out, {g["qid"] for g in gold}, root=ROOT)   # 모델을 올리기 전에 거부한다
     agents = Agents()   # 모델·DB 1회 로드
-    print(f"문항 {len(gold)} × 조건 {len(CONDITIONS)}")
+    print(f"문항 {len(gold)} × 조건 {len(conds)}")
 
-    for cfg in [c for c in CONDITIONS if not args.only or c["name"] == args.only]:
-        out = RUNS / f"{cfg['name']}.jsonl"
+    total = 0
+    for cfg in conds:
+        out = runs / f"{cfg['name']}.jsonl"
         # 이어가기: "_run" 줄이 있는 qid 는 건너뛴다(예외로 끝난 qid 포함). 죽은 qid 는 다시 돌지만 도구 줄이 겹친다 — 모듈 docstring 참고.
-        done = set()
-        if out.exists():
-            done = {json.loads(l)["qid"] for l in out.read_text(encoding="utf-8").splitlines()
-                    if l.strip() and '"_run"' in l}
+        done = done_qids(out)
         tr = Tracer(out, run_id="eval", system=cfg["name"], backbone=None,   # use_llm=False, generate=False — 이 실행에는 LLM 이 없다
                     temperature=0.0, seed=0)
         t0 = time.perf_counter()
+        n = 0
         for g in gold:
             if g["qid"] in done:
                 continue
+            n += 1
             with tr.query(g["qid"]) as summ:
                 st = run_query(g["question"], g["qid"], tr, agents,
                                system=cfg["name"], abstain_on=cfg["abstain_on"],
@@ -78,9 +91,12 @@ def main() -> None:
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
                             route_conf=st.route_conf, cited=st.cited)
-        print(f"  {cfg['name']:11s} {len(gold)}문항 {time.perf_counter()-t0:.0f}s → {out.relative_to(ROOT)}")
+        total += n
+        print(f"  {cfg['name']:11s} 새로 {n}문항, 이미 있어 건너뜀 {len(gold) - n}문항 "
+              f"{time.perf_counter()-t0:.0f}s → {out}")
 
-    print("\n지표: python eval/analyze_eval.py")
+    print(f"\n새로 실행한 문항 {total}")
+    print(f"지표: python eval/analyze_eval.py {shell_arg(runs)}")
 
 
 if __name__ == "__main__":

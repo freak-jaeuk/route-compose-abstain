@@ -12,7 +12,10 @@
   policy_overmatch  PII 정규식이 집계 질의에 과매칭
   zero_count        SQL이 정상 실행됐으나 결과가 0건
 
-용례:  python eval/refusal_causes.py
+용례:  python eval/refusal_causes.py [trace 폴더]   # 없으면 eval/runs. 상대 경로는 저장소 루트 기준
+       JSON 은 eval/refusal_causes.json 에 쓴다. 기준선 eval/runs 가 아닌 폴더를 주면 그 폴더의
+       refusal_causes.json 에 쓴다(커밋된 결과를 덮지 않게). 그래서 그 폴더는 러너의 --out 과 같은 규칙을
+       따른다(rca.trace.analysis_paths).
 """
 
 from __future__ import annotations
@@ -23,12 +26,14 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.trace import read_traces  # noqa: E402
+from rca.trace import analysis_paths, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
-RUNS = ROOT / (sys.argv[1] if len(sys.argv) > 1 else "eval/runs")
-OUT = ROOT / "eval/refusal_causes.json"
+if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
+    sys.stdout.reconfigure(errors="backslashreplace")
+RUNS, OUT = analysis_paths(sys.argv[1] if len(sys.argv) > 1 else None, "eval/runs", "eval/refusal_causes.json",
+                           root=ROOT)
 
 
 def _yield(row: dict) -> int:
@@ -103,11 +108,16 @@ def main() -> None:
             g = json.loads(line)
             gold[g["qid"]] = g
 
-    rows, _ = read_traces(RUNS)
+    rows, corrupt = read_traces(RUNS)
+    if corrupt:
+        print(f"⚠ 깨진 줄 {len(corrupt)}")
     byq = defaultdict(list)
     for r in rows:
         if r.get("system") == "proposed":
             byq[r["qid"]].append(r)
+    if not any(r.get("tool") == "_run" for rs in byq.values() for r in rs):   # 끝난 문항이 없으면 빈 결과 JSON 을
+        # 쓰지 않는다 (trigger_ablation 과 같다. 첫 문항에서 죽은 실행은 도구 줄만 남긴다)
+        sys.exit(f"proposed trace 없음: {RUNS}")
 
     false_ref, just_ref = [], []
     for qid, rs in byq.items():
@@ -144,7 +154,7 @@ def main() -> None:
                       for q, r, c in sorted(just_ref)],
         "cause_distribution": dict(dist),
     }, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"\n→ {OUT.relative_to(ROOT)}")
+    print(f"\n→ {OUT.relative_to(ROOT) if OUT.is_relative_to(ROOT) else OUT}")
 
 
 if __name__ == "__main__":

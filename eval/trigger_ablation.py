@@ -8,8 +8,10 @@
   - gold가 답변불가면 → 오답 (근거가 없으므로)
   - gold가 답변가능이면 → 정답 (오거절이 회복됨)
 
-출력: eval/trigger_ablation.json + 표 (논문 §5용)
-용례:  python eval/trigger_ablation.py
+출력: eval/trigger_ablation.json + 표 (논문 §5용). 기준선 eval/runs 가 아닌 trace 폴더를 주면
+      JSON 은 그 폴더의 trigger_ablation.json 에 쓴다(커밋된 결과를 덮지 않게). 그래서 그 폴더는 러너의 --out 과
+      같은 규칙을 따른다(rca.trace.analysis_paths).
+용례:  python eval/trigger_ablation.py [trace 폴더]   # 없으면 eval/runs. 상대 경로는 저장소 루트 기준
 """
 
 from __future__ import annotations
@@ -20,12 +22,14 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.trace import read_traces  # noqa: E402
+from rca.trace import analysis_paths, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
-RUNS = ROOT / (sys.argv[1] if len(sys.argv) > 1 else "eval/runs")
-OUT = ROOT / "eval/trigger_ablation.json"
+if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
+    sys.stdout.reconfigure(errors="backslashreplace")
+RUNS, OUT = analysis_paths(sys.argv[1] if len(sys.argv) > 1 else None, "eval/runs", "eval/trigger_ablation.json",
+                           root=ROOT)
 
 # 사유 코드 → 논문에서 부를 트리거 이름
 TRIGGER = {
@@ -47,7 +51,9 @@ def main() -> None:
             g = json.loads(line)
             gold[g["qid"]] = g
 
-    rows, _ = read_traces(RUNS)
+    rows, corrupt = read_traces(RUNS)
+    if corrupt:
+        print(f"⚠ 깨진 줄 {len(corrupt)}")
     runs = [r for r in rows if r.get("tool") == "_run" and r.get("system") == "proposed"]
     if not runs:
         sys.exit("proposed trace 없음")
@@ -86,11 +92,12 @@ def main() -> None:
             "risk_delta": risk(cf_answered) - base_risk,
         })
 
-    payload = {"n": n, "trace_dir": str(RUNS.relative_to(ROOT)),
+    payload = {"n": n, "trace_dir": str(RUNS.relative_to(ROOT) if RUNS.is_relative_to(ROOT) else RUNS),
                "base_answered": len(answered),
                "base_wrong": sum(not gold[r["qid"]]["answerable"] for r in answered),
                "base_coverage": base_cov, "base_risk": base_risk, "triggers": results}
-    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+    # trace_dir 경로의 UTF-8 이 아닌 바이트는 JSON 이스케이프(\udcff 꼴)로 남는다: 읽으면 같은 문자열이다
+    OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8", errors="backslashreplace")
 
     # 어느 trace에서 나온 추정인지 항상 찍는다. 이 값을 실측(LOO 재실행)과 나란히 놓을 때
     # 두 열이 같은 시스템에서 나왔는지가 비교의 전제인데, 그게 눈에 보이지 않으면
@@ -105,7 +112,7 @@ def main() -> None:
               f"{t['cf_coverage']:.3f} | {t['cf_risk']:.3f} | {t['risk_delta']:+.3f} |")
     print(f"\n추정식: risk_T = ({payload['base_wrong']} + u_T) / ({len(answered)} + n_T), "
           f"Δ = risk_T − {base_risk:.4f}")
-    print(f"→ {OUT.relative_to(ROOT)}")
+    print(f"→ {OUT.relative_to(ROOT) if OUT.is_relative_to(ROOT) else OUT}")
 
 
 if __name__ == "__main__":

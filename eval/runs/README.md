@@ -16,6 +16,12 @@ printed numbers come from the analysis JSON files in `eval/` and from the data f
 the gold labels and the analysis JSON files in `eval/` (and, when they are built locally, the store, the
 document chunks and the raw CSVs).
 
+These files are a read-only baseline: the evaluation runners refuse to write into this folder or a folder
+inside it, and write new traces to the folder given by `--out` (for example `eval/out/<name>`; see
+`rca.trace.check_out`). This holds for the runners of this checkout and of other checkouts, except in the
+cases docs/IMPLEMENTATION.md lists (for example this folder reached through another mount, such as a bind
+mount or a container volume, or this folder moved away and replaced by a symbolic link).
+
 ## Known mislabel in these files
 
 Two metadata fields in the **shipped** traces are wrong. They do not affect any decision,
@@ -36,7 +42,8 @@ generation is disabled holds as stated.
 
 Both bugs are fixed at the source (`src/rca/orchestrator.py`, `eval/run_eval.py`,
 `eval/shapley.py`, `eval/run_confirmation.py`): these runners now write `backbone: null`, and a `route` step
-records `kind: "rules"` when the rule router ran. Rows already in a file keep the old values, and a resumed run
-appends rows with the new values to the same file. The demo server (`src/rca/api.py`) still writes
+records `kind: "rules"` when the rule router ran. Rows already in these files keep the old values. The runners
+no longer write into this folder; a resumed run in an `--out` folder that already holds old rows (for example a
+copy of these files) appends rows with the new values to that file. The demo server (`src/rca/api.py`) still writes
 `backbone: "gpt-oss-20b"` to `data/runs/api.jsonl`, whatever ran. Re-running all 33 conditions
 purely to correct two labels would cost ~4.5 h and change no result, so it has not been done.

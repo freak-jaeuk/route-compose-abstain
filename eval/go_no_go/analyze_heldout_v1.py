@@ -5,9 +5,12 @@
     게이트 OFF 시 하류 게이트의 재포획률(cascade recapture)
 (c) evidence-gate 단독(g5_E) vs 전체 정책(proposed): 답변 수·risk·오답 집합 겹침
 
-용례:  python eval/go_no_go/analyze_heldout_v1.py           # 33조건 완주 후
-       python eval/go_no_go/analyze_heldout_v1.py --partial # 있는 조건만으로 (스모크 확인용)
-출력:  표(stdout) + eval/go_no_go/analysis_v1.json
+용례:  python eval/go_no_go/analyze_heldout_v1.py                                  # 커밋된 기준선 runs_v1 (33조건)
+       python eval/go_no_go/analyze_heldout_v1.py --runs eval/out/<이름>            # run_heldout_suite_v1.py --out 으로 돌린 폴더
+       python eval/go_no_go/analyze_heldout_v1.py --runs eval/out/<이름> --partial  # 일부 조건·문항만 돈 폴더(스모크 확인용)
+       --runs 의 상대 경로는 저장소 루트 기준.
+출력:  표(stdout) + eval/go_no_go/analysis_v1.json (--runs 가 기준선 runs_v1 이 아니면 그 폴더의 analysis_v1.json —
+       그래서 그 폴더는 러너의 --out 과 같은 규칙을 따른다, rca.trace.analysis_paths)
 """
 
 from __future__ import annotations
@@ -22,11 +25,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from rca.trace import read_traces  # noqa: E402
+from rca.trace import analysis_paths, read_traces  # noqa: E402
 
 HELDOUT = ROOT / "eval/qa/heldout_v1.jsonl"
-RUNS = ROOT / "eval/go_no_go/runs_v1"
-OUT = ROOT / "eval/go_no_go/analysis_v1.json"
 
 PLAYERS = ["INSUFFICIENT_EVIDENCE", "PRIVACY_RESTRICTED",
            "OUT_OF_SCHEMA", "GRAPH_PATH_NOT_FOUND", "LOW_ROUTER_CONFIDENCE"]
@@ -56,11 +57,11 @@ def aurc(scored):
 
 
 def auroc(pairs):
-    """(score, positive). 동점 0.5. positive = answerable."""
+    """(score, positive). 동점 0.5. positive = answerable. 한 부류만 있으면 정의되지 않으므로 None(JSON 의 null)."""
     pos = [s for s, y in pairs if y]
     neg = [s for s, y in pairs if not y]
     if not pos or not neg:
-        return float("nan")
+        return None
     tot = sum(1.0 if p > q else 0.5 if p == q else 0.0 for p in pos for q in neg)
     return tot / (len(pos) * len(neg))
 
@@ -76,29 +77,51 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--partial", action="store_true",
                     help="완주 검사를 끄고 있는 조건만 분석 (스모크 전용 — 논문 수치 금지)")
+    ap.add_argument("--runs", default=None, metavar="DIR",
+                    help="trace 폴더(상대 경로는 저장소 루트 기준, 없으면 커밋된 기준선 eval/go_no_go/runs_v1). "
+                         "기준선이 아니면 결과 JSON 을 그 폴더에 쓴다")
     args = ap.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
+        sys.stdout.reconfigure(errors="backslashreplace")
+    runs, out = analysis_paths(args.runs, "eval/go_no_go/runs_v1", "eval/go_no_go/analysis_v1.json", root=ROOT)
+    baseline = runs == ROOT / "eval/go_no_go/runs_v1"   # analysis_paths 는 기준선이면 이 경로를 그대로 돌려준다
 
     gold = {json.loads(l)["qid"]: json.loads(l)
             for l in HELDOUT.read_text(encoding="utf-8").splitlines() if l.strip()}
-    rows, corrupt = read_traces(RUNS)
+    rows, corrupt = read_traces(runs)
     if corrupt:
         print(f"⚠ 깨진 줄 {len(corrupt)}")
     by = defaultdict(list)
     for r in rows:
         if r.get("tool") == "_run":
             by[r["system"]].append(r)
+    other = sorted({r.get("qid") for r in rows} - set(gold) - {None}, key=str)   # 러너의 out_dir 처럼 폴더의 모든 줄
+    if other:   # --partial 이어도: 다른 문항 세트의 줄로는 아무것도 계산하지 않는다
+        sys.exit(f"{runs}: held-out 문항이 아닌 qid {len(other)}개가 있다(예: {', '.join(map(str, other[:3]))}) — " + (
+            "커밋된 기준선이 온전하지 않다(git status 로 확인하라)" if baseline else
+            "다른 문항 세트의 trace 다. 60문항 gold 는 eval/analyze_eval.py, 확인셋은 eval/analyze_confirmation.py 로 분석한다"))
     if not by:
-        sys.exit("trace 없음 — 먼저 run_heldout_suite_v1.py")
+        sys.exit(f"trace 없음: {runs} — " + ("커밋된 기준선이 온전하지 않다(git status 로 확인하라)" if baseline else
+                                            "먼저 eval/go_no_go/run_heldout_suite_v1.py --out <폴더>"))
 
     # 부분 실행으로 지표가 계산되는 사고 방지 (analyze_eval.py 와 같은 원칙)
     n_gold = len(gold)
     if not args.partial:
         for sysname, rs in sorted(by.items()):
             if len(rs) != n_gold:
-                sys.exit(f"INCOMPLETE: {sysname} {len(rs)}/{n_gold} — 재실행하거나 --partial")
+                sys.exit(f"INCOMPLETE: {sysname} {len(rs)}/{n_gold} in {runs} — " + (
+                    "커밋된 기준선이 온전하지 않다(git status 로 확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다" if baseline else
+                    "같은 qid 의 `_run` 줄이 겹친다 — 한 파일에 두 실행이 붙었거나(지원하지 않는다) 같은 조건의 trace 가 "
+                    "이 폴더의 다른 파일에도 있다" if len(rs) > n_gold else
+                    "직접 돌린 --out 폴더면 verdict 있는 `_run` 줄이 없는 qid 의 줄과 잘린 줄을 먼저 손으로 지우고(중단·예외로 "
+                    "끝난 문항은 이어 돌 때 건너뛰거나 겹친다, docs/IMPLEMENTATION.md §7) run_heldout_suite_v1.py 를 같은 "
+                    "--out 으로 다시 돌려 채우거나 --partial 로 본다. "
+                    "커밋된 폴더의 사본이면 채우지 말고(옛 기준선에 지금 코드의 줄이 섞인다) 새 --out 폴더로 처음부터 돈다"))
     else:
         # 스모크: 조건 간 동일 qid 부분집합만 비교 (없으면 비교가 무의미)
         common = set.intersection(*({r["qid"] for r in rs} for rs in by.values()))
+        if not common:
+            sys.exit(f"--partial: {runs} 의 조건들({', '.join(sorted(by))})에 함께 있는 문항이 없어 비교할 수 없다")
         by = {s: [r for r in rs if r["qid"] in common] for s, rs in by.items()}
         print(f"--partial: 공통 {len(common)}문항으로만 비교\n")
 
@@ -123,14 +146,16 @@ def main() -> None:
         }
         m = ab[name]
         print(f"  {name:11s} cov {m['coverage']:.3f}  risk {m['risk']:.3f}  "
-              f"AURC {m['aurc']:.3f}  AUROC {m['auroc']:.3f}  ({m['answered']}/{m['n']} 답변)")
+              f"AURC {m['aurc']:.3f}  AUROC {'정의 안 됨' if m['auroc'] is None else format(m['auroc'], '.3f')}  "
+              f"({m['answered']}/{m['n']} 답변)")
     if len(ab) == 2:
         p, o = ab["proposed"], ab["no_abstain"]
         rep_risk = p["risk"] < o["risk"]
-        rep_auroc = p["auroc"] < o["auroc"]
+        rep_auroc = None if None in (p["auroc"], o["auroc"]) else p["auroc"] < o["auroc"]   # None: 정의되지 않음
         rep_aurc = p["aurc"] > o["aurc"]
-        print(f"  방향 재현: risk ON<OFF {rep_risk} | AUROC ON<OFF {rep_auroc} | AURC ON>OFF {rep_aurc}")
-        print("  (원본 60문항: risk 0.267→0.167, AUROC 0.878→0.759, AURC 0.142→0.175)")
+        print(f"  방향 재현: risk ON<OFF {rep_risk} | AUROC ON<OFF {'정의 안 됨' if rep_auroc is None else rep_auroc} | "
+              f"AURC ON>OFF {rep_aurc}")
+        print("  (원본 60문항: risk 0.267→0.114, AUROC 0.878→0.759, AURC 0.114→0.146)")
         ab["replicated"] = {"risk_on_lt_off": rep_risk,
                            "auroc_on_lt_off": rep_auroc, "aurc_on_gt_off": rep_aurc}
     result["a_on_vs_off"] = ab
@@ -223,8 +248,8 @@ def main() -> None:
         print("  g5_E 또는 proposed 없음 — 건너뜀")
         result["c_evidence_alone_vs_full"] = {"incomplete": True}
 
-    OUT.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"\n→ {OUT.relative_to(ROOT)}")
+    out.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"\n→ {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
 
 
 if __name__ == "__main__":

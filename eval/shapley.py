@@ -15,10 +15,16 @@ v(S) = 트리거 집합 S 와 게임 밖 트리거를 켰을 때의 answerabilit
 수치인 5인 게임(--game 5, router confidence 까지 분해)은 3개(SQL execution, source conflict, budget)다. φ가 음수면 그 트리거가 Shapley 가중 평균으로 risk를 낮춘다.
 특정 조합에서는 올릴 수도 있다: 5인 게임에서 router 는 φ<0 이지만 E 에 더하면 risk 가 0.098 → 0.114 로 오른다.
 
-용례:  python eval/shapley.py          # 없는 조건은 실행하고, 다 있으면 계산만 (기본값: 대체된 4인 게임, 16조건 — eval/runs 에
-                                       #   shap_*.jsonl 이 없어 11조건 660문항을 새로 돌리고 커밋된 eval/shapley.json 을 덮어쓴다)
-       python eval/shapley.py --game 5 # 5인 게임(32조건, eval/shapley5.json) — README·eval/RESULTS.md 의 수치
-       python eval/shapley.py --dry    # 무엇을 실행해야 하는지만 본다
+trace 와 결과 JSON(shapley.json, --game 5 는 shapley5.json)은 --out 폴더에 쓴다. 커밋된 기준선 eval/runs 와
+그 안의 폴더는 읽기 전용이라 거부한다(rca.trace.out_dir; 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는
+docs/IMPLEMENTATION.md §2). 커밋된 eval/shapley.json·eval/shapley5.json 은 건드리지 않는다.
+eval/run_eval.py 와 같은 60문항이라 같은 --out 을 함께 쓸 수 있다: 그 폴더의 proposed·loo_* trace 를 재사용한다.
+
+용례:  python eval/shapley.py --out eval/out/<이름>            # 그 폴더에 없는 조건은 실행하고, 다 있으면 계산만
+                                                              #   (기본값: 대체된 4인 게임, 16조건)
+       python eval/shapley.py --game 5 --out eval/out/<이름>  # 5인 게임(32조건) — README·eval/RESULTS.md 의 수치
+                                                              #   (커밋된 것은 eval/runs 의 trace 와 eval/shapley5.json)
+       python eval/shapley.py --dry --out eval/out/<이름>     # 무엇을 실행해야 하는지만 본다
 """
 
 from __future__ import annotations
@@ -34,12 +40,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rca.orchestrator import ALL_TRIGGERS, Agents, run_query  # noqa: E402
-from rca.trace import Tracer, read_traces  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
-RUNS = ROOT / "eval/runs"
-OUT = ROOT / "eval/shapley.json"
+# main() 이 --out 으로 채운다: trace 와 결과 JSON 을 모두 그 폴더에 쓴다.
+RUNS: Path
+OUT: Path
 
 # 분해 대상. 순서 고정 — 조건 이름이 이 순서에 의존한다.
 #
@@ -104,62 +111,69 @@ def risk_of(runs, gold) -> float:
     return sum(not gold[r["qid"]]["answerable"] for r in answered) / len(answered)
 
 
-def done_qids(path: Path) -> set:
-    """종료줄(_run)이 있는 질의들. 예외로 끝난 질의도 verdict 없는 _run 줄을 남겨 여기 들어가고,
-    risk_of 는 그것을 답하지 않은 것으로 센다(알려진 버그, docs/IMPLEMENTATION.md §7)."""
-    if not path.exists():
-        return set()
-    return {json.loads(l)["qid"] for l in path.read_text(encoding="utf-8").splitlines()
-            if l.strip() and '"_run"' in l}
-
-
-def n_done(path: Path) -> int:
-    return len(done_qids(path))
-
-
-def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents) -> None:
+def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents) -> int:
+    """빠진 문항만 돌리고, 새로 돌린 문항 수를 돌려준다."""
     out = RUNS / f"{name}.jsonl"
-    done = done_qids(out)
-    if len(done) >= len(gold_rows):
-        return
+    done = done_qids(out)   # 예외로 끝난 문항도 여기 들고, risk_of 는 그것을 답하지 않은 것으로 센다
+    todo = [g for g in gold_rows if g["qid"] not in done]
+    if not todo:
+        return 0
     tr = Tracer(out, run_id="shapley", system=name, backbone=None,   # use_llm=False, generate=False — 이 실행에는 LLM 이 없다
                 temperature=0.0, seed=0)
     t0 = time.perf_counter()
-    for g in gold_rows:
-        if g["qid"] in done:
-            continue
+    for g in todo:
         with tr.query(g["qid"]) as summ:
             st = run_query(g["question"], g["qid"], tr, agents, system=name,
                            abstain_on=abstain_on, use_llm=False, generate=False)
             summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                         abstain_reason=st.abstain_reason, route_pred=st.route_pred,
                         route_conf=st.route_conf, cited=st.cited)
-    print(f"  {name:14s} {len(gold_rows)}문항 {time.perf_counter() - t0:.0f}s")
+    print(f"  {name:14s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold_rows) - len(todo)}문항 "
+          f"{time.perf_counter() - t0:.0f}s")
+    return len(todo)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True, metavar="DIR",
+                    help="trace 와 결과 JSON 을 쓸 폴더(상대 경로는 저장소 루트 기준). 이 저장소 안에서는 eval/out "
+                         "아래만 받는다(커밋된 기준선 eval/runs 는 읽기 전용). 예: eval/out/shap1")
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--game", type=int, choices=sorted(_GAMES), default=4,
                     help="분해할 플레이어 수. 4=실행 게이트 4개(대체된 예전 게임), 5=이 벤치마크에서 발화하는 전부(README·RESULTS 의 수치)")
     ap.add_argument("--shard", default=None, metavar="i/k",
-                    help="조건 목록을 k등분해 i번째만 실행하고 종료. 조건별로 파일이 갈리므로 "
-                         "샤드끼리 겹치지 않는다. 집계는 --shard 없이 한 번 더 부르면 된다.")
+                    help="전체 조건 목록을 k등분한 i번째(0부터 k-1) 몫 중 이 폴더에 아직 없는 조건만 실행하고 종료. "
+                         "몫은 이미 끝난 조건과 무관하게 정해지고 조건별로 파일이 갈리므로, 샤드를 언제 시작해도 "
+                         "서로 겹치지 않는다(모든 샤드가 같은 --game·같은 k 를 쓰고 같은 i/k 를 둘 돌리지 않는 한. --game 이 "
+                         "다른 샤드나 run_eval.py 를 같은 폴더에서 함께 돌리면 둘이 함께 쓰는 proposed·loo_* 를 둘 다 돌려 줄이 "
+                         "겹칠 수 있다). 집계는 --shard 없이 한 번 더 "
+                         "부르면 된다.")
     args = ap.parse_args()
+    if args.shard is not None:   # 빈 값이나 범위 밖의 i 를 '샤드 없음'이나 다른 샤드와 겹치는 몫으로 읽지 않는다
+        try:
+            i, k = (int(x) for x in args.shard.split("/"))
+        except ValueError:
+            ap.error("--shard 는 i/k 꼴이다(정수 둘)")
+        if not 0 <= i < k:
+            ap.error("--shard i/k 는 0 <= i < k 여야 한다")
+    if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
+        sys.stdout.reconfigure(errors="backslashreplace")
 
-    global PLAYERS, SUFFIX, ALWAYS_ON, OUT
+    global PLAYERS, SUFFIX, ALWAYS_ON, RUNS, OUT
     PLAYERS, SUFFIX = _GAMES[args.game]
     ALWAYS_ON = frozenset(ALL_TRIGGERS) - frozenset(PLAYERS)
-    OUT = ROOT / f"eval/shapley{SUFFIX}.json"
-
     gold = load_gold()
     gold_rows = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()]
+    qids = {g["qid"] for g in gold_rows}
+    RUNS = out_dir(args.out, qids, make=not args.dry, root=ROOT)   # 모델을 올리기 전에 거부한다. --dry 는 폴더를 만들지 않는다
+    OUT = RUNS / f"shapley{SUFFIX}.json"
 
     # 파일이 있다고 조건이 끝난 게 아니다. 중단된 실행이 48/60 짜리 파일을 남기면
     # 존재만 보는 판정은 그 조건을 완료로 치고 넘어가고, 마지막 완결성 검사에서야
     # 죽는다 — 그 사이 실행한 나머지 조건은 전부 낭비다. 문항 수로 판정한다.
+    # out_dir 가 다른 문항 세트의 qid 가 든 폴더를 거부했으므로, 여기서 세는 qid 는 모두 gold 의 것이다.
     plan = [(s, cond_name(s)) for s in subsets()]
-    have = {p.stem for p in RUNS.glob("*.jsonl") if n_done(p) >= len(gold_rows)}
+    have = {p.stem for p in RUNS.glob("*.jsonl") if p.is_file() and len(done_qids(p)) >= len(qids)}
     todo = [(s, n) for s, n in plan if n not in have]
     print(f"부분집합 {len(plan)}개, 이미 있음 {len(plan) - len(todo)}, 실행 필요 {len(todo)}")
     if args.dry:
@@ -167,23 +181,28 @@ def main() -> None:
             print(f"  {n:14s} on={sorted(SHORT[p] for p in s) or '없음'}")
         return
 
-    if args.shard:
-        i, k = (int(x) for x in args.shard.split("/"))
-        mine = todo[i::k]
+    if args.shard is not None:
+        mine = [(s, n) for s, n in plan[i::k] if n not in have]
         print(f"샤드 {i}/{k}: {len(mine)}개 — {[n for _, n in mine]}", flush=True)
+        new = 0
         if mine:
             agents = Agents()
             for s, n in mine:
-                run_condition(n, ALWAYS_ON | s, gold_rows, agents)
+                new += run_condition(n, ALWAYS_ON | s, gold_rows, agents)
+        print(f"새로 실행한 문항 {new} → {RUNS}")
         return
 
+    new = 0
     if todo:
         agents = Agents()
         for s, n in todo:
-            run_condition(n, ALWAYS_ON | s, gold_rows, agents)
+            new += run_condition(n, ALWAYS_ON | s, gold_rows, agents)
+    print(f"새로 실행한 문항 {new} → {RUNS}")
 
     # 조건별 v(S) = risk
-    rows, _ = read_traces(RUNS)
+    rows, corrupt = read_traces(RUNS)
+    if corrupt:
+        print(f"⚠ 깨진 줄 {len(corrupt)}")
     by = defaultdict(list)
     for r in rows:
         if r.get("tool") == "_run":
@@ -233,7 +252,7 @@ def main() -> None:
         "leave_one_out": loo,
         "efficiency_check": {"sum_phi": lhs, "v_full_minus_empty": rhs},
     }, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"→ {OUT.relative_to(ROOT)}")
+    print(f"→ {OUT}")
 
 
 if __name__ == "__main__":
