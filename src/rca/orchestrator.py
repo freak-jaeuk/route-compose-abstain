@@ -284,3 +284,18 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
         return finish(verdict="ANSWER", answer_confidence=conf)
     answer, conf = _generate(st, tr)
     return finish(verdict="ANSWER", answer=answer, answer_confidence=conf)
+
+
+ENGINES = ("graph", "loop")
+
+
+def get_engine(name: str):
+    """평가 러너·데모 서버가 쓸 실행판. 'graph' = LangGraph StateGraph 판(rca.workflow.run_query_graph, 기본),
+    'loop' = 이 파일의 run_query(반복문 판, 기준). 둘은 같은 서명이고 같은 결과·trace 를 낸다(rca.workflow 의 자체 검사,
+    docs/IMPLEMENTATION.md §2). 'graph' 는 langgraph 가 설치돼 있어야 한다."""
+    if name == "loop":
+        return run_query
+    if name != "graph":
+        raise ValueError(f"모르는 실행판: {name} (graph 또는 loop)")
+    from .workflow import run_query_graph
+    return run_query_graph

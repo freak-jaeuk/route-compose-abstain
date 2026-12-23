@@ -482,7 +482,8 @@ route-compose-abstain/
 ├── src/rca/
 │   ├── state.py                   # RunState / ToolCall / Evidence / Budget
 │   ├── trace.py                   # JSONL writer          ← required on day 1
-│   ├── orchestrator.py            # state machine + budget
+│   ├── orchestrator.py            # state machine + budget (reference loop engine run_query)
+│   ├── workflow.py                # the same pipeline as a LangGraph StateGraph (default engine)
 │   ├── router/{rules,encoder,llm,oracle}.py
 │   ├── tools/{schema,sql,docs,graph,verify}.py
 │   ├── mcp_server.py              # exposes the 5 tools      ← v0.2, not shipped

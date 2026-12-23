@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from rca.orchestrator import ALL_TRIGGERS, Agents, run_query  # noqa: E402
+from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
 from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
 
 HELDOUT = ROOT / "eval/qa/heldout_v1.jsonl"
@@ -77,6 +77,8 @@ def main() -> None:
                     help="k문항마다 1개 (스모크를 계열 전체에 걸치게)")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--qa", type=Path, default=HELDOUT, help="문항 파일(기본 eval/qa/heldout_v1.jsonl)")
+    ap.add_argument("--engine", choices=["graph", "loop"], default="graph",
+                    help="실행판: graph = LangGraph StateGraph(기본), loop = 반복문 기준판(같은 결과)")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
         sys.stdout.reconfigure(errors="backslashreplace")
@@ -107,6 +109,7 @@ def main() -> None:
     runs = out_dir(args.out, qids, root=ROOT)   # 모델을 올리기 전에 거부한다
     print(f"held-out {len(gold)}문항 × 조건 {len(conds)}", flush=True)
 
+    run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다
     agents = Agents()   # 모델·DB 1회 로드 (CPU)
     total = 0
     for name, abstain_on in conds:
@@ -126,7 +129,7 @@ def main() -> None:
                                use_llm=False, generate=False)
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                            route_conf=st.route_conf, cited=st.cited)
+                            route_conf=st.route_conf, cited=st.cited, engine=args.engine)
         total += len(todo)
         print(f"  {name:12s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold) - len(todo)}문항 "
               f"{time.perf_counter()-t0:.0f}s → {out}", flush=True)

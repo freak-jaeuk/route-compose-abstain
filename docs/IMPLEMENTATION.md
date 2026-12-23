@@ -121,7 +121,7 @@ Experimental conditions such as abstention ON/OFF share the same runtime. By par
 | Layer | Technology | Why |
 |---|---|---|
 | Language & API | Python 3.11 · FastAPI · Pydantic v2 | a wrong reason code fails immediately at Literal+validate_assignment |
-| Orchestration | Plain Python pipeline (a fixed plan per route) | Explicit control of abstention. Only the deadline is enforced: a 180-second elapsed-time check before each leg, for evaluation and API alike; it does not interrupt a running leg. There are no retries. Frameworks we do not use (LangGraph) are not in the stack |
+| Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`, the default engine), ported from the plain Python loop `run_query` (`src/rca/orchestrator.py`, kept as the reference engine `loop`); a fixed plan per route | Explicit control of abstention: the gates are deterministic code nodes. The two engines give the same verdicts and trace lines on all 7,130 committed evaluation runs (document hits replayed from the traces, SQL and graph run for real), on 3,480 scripted gate combinations (`python -m rca.workflow`) and on a live run of the 60 items. Only the deadline is enforced: a 180-second elapsed-time check before each leg, for evaluation and API alike; it does not interrupt a running leg. `recursion_limit` (25) is a safety net for the graph's step count, not a budget. There are no retries |
 | Structured | SQLite (read-only) | Embedded; `sql.py` is SQLite-only, so a server database would need a new connector |
 | Vector | NumPy, in memory (202 × 1024 float32, cached as `.npy`) | 202 chunks need no vector database |
 | Graph | **Ladybug 0.18** (embedded openCypher) | Successor fork after Kùzu was archived upstream (2025-10) |

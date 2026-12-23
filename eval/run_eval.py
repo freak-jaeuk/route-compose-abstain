@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.orchestrator import Agents, run_query  # noqa: E402
+from rca.orchestrator import Agents, get_engine  # noqa: E402
 from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +57,8 @@ def main() -> None:
     ap.add_argument("--out", required=True, metavar="DIR",
                     help="trace 를 쓸 폴더(상대 경로는 저장소 루트 기준). 이 저장소 안에서는 eval/out 아래만 받는다"
                          "(커밋된 기준선 eval/runs 는 읽기 전용). 예: eval/out/run1")
+    ap.add_argument("--engine", choices=["graph", "loop"], default="graph",
+                    help="실행판: graph = LangGraph StateGraph(기본), loop = 반복문 기준판(같은 결과)")
     ap.add_argument("--only", default=None,
                     help="이 조건 하나만 실행. 셸에서 조건별로 순차 호출하면 "
                          "동시 실행에서 생기는 done-체크 경쟁 조건을 원천 차단한다.")
@@ -68,6 +70,7 @@ def main() -> None:
         sys.exit(f"조건 없음: {args.only} (있는 조건: {', '.join(c['name'] for c in CONDITIONS)})")
     gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()]
     runs = out_dir(args.out, {g["qid"] for g in gold}, root=ROOT)   # 모델을 올리기 전에 거부한다
+    run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다(graph 는 langgraph 가 필요하다)
     agents = Agents()   # 모델·DB 1회 로드
     print(f"문항 {len(gold)} × 조건 {len(conds)}")
 
@@ -90,7 +93,7 @@ def main() -> None:
                                use_llm=False, generate=False)
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                            route_conf=st.route_conf, cited=st.cited)
+                            route_conf=st.route_conf, cited=st.cited, engine=args.engine)
         total += n
         print(f"  {cfg['name']:11s} 새로 {n}문항, 이미 있어 건너뜀 {len(gold) - n}문항 "
               f"{time.perf_counter()-t0:.0f}s → {out}")

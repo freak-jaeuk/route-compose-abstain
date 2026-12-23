@@ -59,7 +59,7 @@ The 5 core design principles, as built:
 | Instrumentation first | Every tool call writes 1 trace JSONL line. The routing and abstention metrics are computed from this log joined with the gold labels |
 | Abstention is not failure | ABSTAIN is a normal terminal state and is preferred over an answer without evidence (`CLARIFY` is planned, not built) |
 | One runtime for every condition | Every evaluation condition runs the same rule router and retrievers, with no LLM; only the set of enabled abstention gates differs |
-| Conditions are config | A condition is a parameter of `run_query` (the set of enabled gates), not an `if system==...` branch |
+| Conditions are config | A condition is a parameter of the engine (`run_query_graph`, or the reference `run_query`: the set of enabled gates, passed through the graph's config), not an `if system==...` branch |
 | Embedded first | SQLite, Ladybug and an in-memory NumPy index: the stores need no server. The demo server calls an OpenAI-compatible LLM server when one is reachable. Data collection and the first model download need the network (`docs.py` defaults to offline; see the README) |
 
 ---
@@ -287,7 +287,7 @@ A condition is the set of enabled abstention gates, passed to `run_query`. The e
 | Layer | Technology | Why |
 |---|---|---|
 | Language·API | Python 3.11, FastAPI, Pydantic v2 | A wrong verdict, route or reason code assigned to the state model fails immediately (Literal + validate_assignment); items appended to its evidence and cited lists are not checked |
-| Orchestration | Plain Python pipeline (a fixed plan per route; not LangGraph) | Explicit control over abstention. Only the 180-second deadline is enforced, and there are no retries |
+| Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`; a fixed plan per route), with the plain loop `run_query` kept as the reference engine | Explicit control over abstention: the gates are deterministic code nodes, and both engines give the same results. Only the 180-second deadline is enforced, and there are no retries |
 | Structured | SQLite (read-only) | Embedded; `sql.py` is SQLite-only, so a server database would need a new connector |
 | Vector | NumPy, in memory (202 × 1024 float32, cached as `.npy`) | 202 chunks need no vector database. The documented server command runs one Uvicorn worker, so one process holds the models and writes the trace file (its qid counter restarts on each launch) |
 | Graph | Ladybug (embedded openCypher) | Kùzu upstream archived (2025-10) → successor fork. No server required |

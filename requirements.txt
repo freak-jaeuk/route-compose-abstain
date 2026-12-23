@@ -1,6 +1,9 @@
 pydantic>=2.7
 fastapi>=0.111
 uvicorn>=0.30
+langgraph>=1.2.14            # orchestration engine (rca.workflow); floor set above releases with security advisories
+langgraph-checkpoint>=4.1.1
+langchain-core>=1.3.3
 
 # stores (embedded mode)
 ladybug>=0.18   # kuzu 상류 아카이브(2025-10) 후속 포크

@@ -14,19 +14,22 @@ import argparse, json, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from rca.orchestrator import ALL_TRIGGERS, Agents, run_query  # noqa: E402
+from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
 from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True, metavar="DIR",
                 help="trace 를 쓸 폴더(상대 경로는 저장소 루트 기준). 이 저장소 안에서는 eval/out 아래만 받는다"
                      "(커밋된 기준선 eval/runs_confirmation 은 읽기 전용). 예: eval/out/confirm1")
+ap.add_argument("--engine", choices=["graph", "loop"], default="graph",
+                help="실행판: graph = LangGraph StateGraph(기본), loop = 반복문 기준판(같은 결과)")
 args = ap.parse_args()
 if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
     sys.stdout.reconfigure(errors="backslashreplace")
 QA = ROOT / "eval/qa/confirmation.jsonl"
 rows = [json.loads(l) for l in open(QA, encoding="utf-8")]
 RUNS = out_dir(args.out, {g["qid"] for g in rows}, root=ROOT)   # 모델을 올리기 전에 거부한다
+run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다
 agents = Agents()
 total = 0
 for name, on in [("proposed", frozenset(ALL_TRIGGERS)), ("no_abstain", frozenset())]:
@@ -43,7 +46,7 @@ for name, on in [("proposed", frozenset(ALL_TRIGGERS)), ("no_abstain", frozenset
                            abstain_on=on, use_llm=False, generate=False)
             summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                         abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                        route_conf=st.route_conf, cited=st.cited)
+                        route_conf=st.route_conf, cited=st.cited, engine=args.engine)
     total += len(todo)
     print(f"  {name}: 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(rows) - len(todo)}문항 {time.perf_counter()-t0:.0f}s")
 print(f"새로 실행한 문항 {total} → {RUNS}")

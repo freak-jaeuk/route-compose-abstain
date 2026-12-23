@@ -6,7 +6,8 @@ workers=1로 기동한다 — 워커마다 임베딩·리랭커 모델을 따로
 qid 는 api_ + 무작위 12자리 16진수라 재기동해도 같은 파일 안에서 겹치지 않는다.
 trace 의 backbone 은 비워 두고, LLM 이 실제로 돈 줄(라우터·답변 생성)에 응답이 밝힌 model 을 적는다. LLM 에 닿지
 못해 근거 나열로 대신한 답은 응답과 _run 줄의 degraded=true 로 표시한다.
-엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서).
+엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서). 실행판은 RCA_ENGINE(graph 기본 = LangGraph StateGraph,
+loop = 반복문 기준판)이고 _run 줄의 engine 에 적힌다.
 
 다른 사이트에서 보낸 요청은 받지 않는다: /query 는 Content-Type 이 application/json 인 요청만 받고(415), 브라우저가
 다른 사이트라고 밝힌 요청(Sec-Fetch-Site·Origin)은 거부한다(403). Host 는 RCA_ALLOWED_HOSTS(쉼표로 구분, 기본
@@ -31,7 +32,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .orchestrator import Agents, run_query
+from .orchestrator import Agents, get_engine
 from .trace import Tracer
 
 RUNS = None
@@ -40,6 +41,7 @@ _state: dict = {}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _state["run"] = get_engine(ENGINE)   # 실행판(RCA_ENGINE: graph 기본, loop 기준판)
     _state["agents"] = Agents()          # 모델·DB 1회 로드
     _state["n"] = 0
     yield
@@ -51,6 +53,7 @@ app.add_middleware(TrustedHostMiddleware,
                    allowed_hosts=[h.strip() for h in os.environ.get("RCA_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
                                   if h.strip()])
 TRACE = Path(__file__).resolve().parents[2] / "data/runs/api.jsonl"   # 저장소 기준(.gitignore 의 data/runs/)
+ENGINE = os.environ.get("RCA_ENGINE", "graph")   # graph = LangGraph StateGraph, loop = 반복문 기준판(같은 결과)
 
 
 def same_site_json(request: Request) -> None:
@@ -79,9 +82,9 @@ def query(q: Q) -> dict:
     tr = Tracer(TRACE, run_id="api", system="proposed", backbone=None)   # 모델은 LLM 이 돈 줄에 적힌다
     t0 = time.perf_counter()
     with tr.query(qid) as summ:
-        st = run_query(q.question, qid, tr, _state["agents"], use_llm=q.use_llm)
+        st = _state["run"](q.question, qid, tr, _state["agents"], use_llm=q.use_llm)
         summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
-                    abstain_reason=st.abstain_reason, cited=st.cited, degraded=st.degraded)
+                    abstain_reason=st.abstain_reason, cited=st.cited, degraded=st.degraded, engine=ENGINE)
     return {
         "question": q.question,
         "route": st.route_pred, "route_conf": st.route_conf,

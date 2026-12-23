@@ -22,6 +22,30 @@ A third outcome, `CLARIFY`, is defined in the state model but not implemented.
 | Composite | document + SQL legs on the whole question (no decomposition into sub-questions) | compound | "수두 신고기준 설명 + 최근 3년 추이" (explain the chickenpox reporting criteria + the last 3 years' trend) |
 | Abstain | — | no evidence | "김철수 확진 여부" (whether a named individual is a confirmed case — PII) · "2030년 전망" (2030 outlook — out of range) |
 
+The pipeline runs as a LangGraph `StateGraph` (`src/rca/workflow.py`). The abstention gates are deterministic code nodes, not LLM decisions, and every leg checks the 180-second deadline before it starts. The plain loop it was ported from (`run_query` in `src/rca/orchestrator.py`) stays as the reference engine (`--engine loop` for the runners, `RCA_ENGINE=loop` for the demo server); the two give the same verdicts and the same trace lines on all 7,130 committed evaluation runs and on 3,480 scripted gate combinations (`python -m rca.workflow`).
+
+```mermaid
+graph TD;
+	__start__([start]) --> privacy_gate;
+	privacy_gate -.-> abstain;
+	privacy_gate -.-> router;
+	router -.-> abstain;
+	router -.-> sql;
+	router -.-> document;
+	router -.-> graph;
+	document -.-> sql;
+	document -.-> evidence_gate;
+	document -.-> abstain;
+	sql -.-> evidence_gate;
+	sql -.-> abstain;
+	graph -.-> evidence_gate;
+	graph -.-> abstain;
+	evidence_gate -.-> compose;
+	evidence_gate -.-> abstain;
+	compose --> __end__([end]);
+	abstain --> __end__;
+```
+
 With abstention on, all 6 composite items of the evaluation abstain: the document leg, searched with the whole question, returns no chunk above the reranker's score floor, so the SQL leg never runs. With abstention off all 6 get an `ANSWER` verdict: four with SQL evidence and two with no evidence at all.
 
 ## Data (all public)

@@ -39,7 +39,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.orchestrator import ALL_TRIGGERS, Agents, run_query  # noqa: E402
+from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
 from rca.trace import Tracer, done_qids, out_dir, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,7 +111,7 @@ def risk_of(runs, gold) -> float:
     return sum(not gold[r["qid"]]["answerable"] for r in answered) / len(answered)
 
 
-def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents) -> int:
+def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents, run_query, engine: str) -> int:
     """빠진 문항만 돌리고, 새로 돌린 문항 수를 돌려준다."""
     out = RUNS / f"{name}.jsonl"
     done = done_qids(out)   # 끝난 문항(verdict 가 있는 `_run` 줄)만 든다. 예외·Ctrl-C 로 끝난 문항은 다시 돈다
@@ -127,7 +127,7 @@ def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents) -> 
                            abstain_on=abstain_on, use_llm=False, generate=False)
             summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                         abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                        route_conf=st.route_conf, cited=st.cited)
+                        route_conf=st.route_conf, cited=st.cited, engine=engine)
     print(f"  {name:14s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold_rows) - len(todo)}문항 "
           f"{time.perf_counter() - t0:.0f}s")
     return len(todo)
@@ -139,6 +139,8 @@ def main() -> None:
                     help="trace 와 결과 JSON 을 쓸 폴더(상대 경로는 저장소 루트 기준). 이 저장소 안에서는 eval/out "
                          "아래만 받는다(커밋된 기준선 eval/runs 는 읽기 전용). 예: eval/out/shap1")
     ap.add_argument("--dry", action="store_true")
+    ap.add_argument("--engine", choices=["graph", "loop"], default="graph",
+                    help="실행판: graph = LangGraph StateGraph(기본), loop = 반복문 기준판(같은 결과)")
     ap.add_argument("--game", type=int, choices=sorted(_GAMES), default=4,
                     help="분해할 플레이어 수. 4=실행 게이트 4개(대체된 예전 게임), 5=이 벤치마크에서 발화하는 전부(README·RESULTS 의 수치)")
     ap.add_argument("--shard", default=None, metavar="i/k",
@@ -186,17 +188,19 @@ def main() -> None:
         print(f"샤드 {i}/{k}: {len(mine)}개 — {[n for _, n in mine]}", flush=True)
         new = 0
         if mine:
+            run_query = get_engine(args.engine)
             agents = Agents()
             for s, n in mine:
-                new += run_condition(n, ALWAYS_ON | s, gold_rows, agents)
+                new += run_condition(n, ALWAYS_ON | s, gold_rows, agents, run_query, args.engine)
         print(f"새로 실행한 문항 {new} → {RUNS}")
         return
 
     new = 0
     if todo:
+        run_query = get_engine(args.engine)
         agents = Agents()
         for s, n in todo:
-            new += run_condition(n, ALWAYS_ON | s, gold_rows, agents)
+            new += run_condition(n, ALWAYS_ON | s, gold_rows, agents, run_query, args.engine)
     print(f"새로 실행한 문항 {new} → {RUNS}")
 
     # 조건별 v(S) = risk
