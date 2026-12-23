@@ -1,7 +1,6 @@
-"""논문 그림 생성 — risk–coverage 곡선과 거절 사유 분포.
+"""그림 생성 — risk–coverage 곡선과 거절 사유 분포.
 
 trace JSONL만 읽는다(시스템 재실행 없음). 출력은 paper/figs/*.pdf.
-UncertaiNLP 워크숍의 공용어가 risk–coverage이므로 이 곡선이 논문의 중심 그림이다.
 
 용례:  python eval/make_figures.py
 """
@@ -25,7 +24,7 @@ GOLD = ROOT / "eval/qa/gold.jsonl"
 RUNS = ROOT / "eval/runs"
 FIGS = ROOT / "paper/figs"
 
-# 논문용 기본 스타일 — 흑백 인쇄에도 구분되도록 마커·선종류를 다르게
+# 기본 스타일 — 흑백 인쇄에도 구분되도록 마커·선종류를 다르게
 plt.rcParams.update({
     "font.size": 9, "axes.labelsize": 9, "legend.fontsize": 8,
     "xtick.labelsize": 8, "ytick.labelsize": 8,

@@ -13,13 +13,13 @@ Asks, in order:
 Usage: python attack_statistics_v1.py
 """
 from __future__ import annotations
-import json, itertools, math
+import json, itertools, math, os
 from collections import defaultdict, Counter
 from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-GUARD = Path("/home/kimjw/workspace/guard-stack-audit/runs_v1")
+GUARD = Path(os.environ.get("RCA_GUARD_RUNS") or Path(__file__).resolve().parents[2] / "eval/out/guard_runs")   # 바깥 실행 기록 폴더
 TOL = 1e-12
 ADDITIVE = {"H", "F", "harm_pass", "over_refusal"}
 RATIO = {"risk", "fp_share"}

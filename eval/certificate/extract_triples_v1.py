@@ -40,11 +40,12 @@ import argparse
 import itertools
 import json
 import math
+import os
 from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = Path("/home/kimjw/workspace/guard-stack-audit/runs_v1")
+GUARD = Path(os.environ.get("RCA_GUARD_RUNS") or ROOT / "eval/out/guard_runs")   # 바깥 실행 기록 폴더
 OUT = Path(__file__).resolve().parent / "triples_v1.json"
 
 GATES = ["INSUFFICIENT_EVIDENCE", "PRIVACY_RESTRICTED", "OUT_OF_SCHEMA",
