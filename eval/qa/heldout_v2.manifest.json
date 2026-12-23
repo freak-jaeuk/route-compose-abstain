@@ -1,0 +1,352 @@
+{
+ "seed": 20261221,
+ "set": "heldout_v2.jsonl",
+ "set_sha256": "6f86873b25d2852ecdc764f646c5377694b8a29216fc89466849135135085b83",
+ "generator_sha256": "9ff6a62175bb4aacb4193d1d8a70b72528f0120012b2200d9ac45c3f8c0f5f9a",
+ "git_head": "b1ff054ee8b2a7f20d78ec7d4ff7f4880979b191",
+ "git_uncommitted_tracked_files": 39,
+ "stores": {
+  "data/structured/kdca.db": "3578ac97c8561929a8310a914e81880f92988f6e6ef6bc4f3dd45e49068380a5",
+  "data/law/idc_law.json": "5e268bfb55d0b5cde39714f1a4ae023a00808ec39f30e64ac1156c836cad9959",
+  "data/law/idc_enforce.json": "d95e78461e83dc4d287889c29fd603bff9e1cea82a674398ef7a818edc19ae99",
+  "data/law/law_grade_diseases.json": "59c84ad60b7b67eaf514a1fc1abf8b81927855c0633d9de53112544efc0bba62"
+ },
+ "exclude_files": {
+  "a1_probe_v1.py": "383ae9c495b8ec858fa4d62281226f2f86b61ad6b086cfdbac0a74d49f34df39",
+  "chunk_audit_v1.py": "2cf82e9607cb74006e99fdc3cefa187679fd358f63c3ab1ec01035f0f1be4d9e",
+  "deleg_recall_v2.py": "3fe1abb84dfd3af2da0c26c5234e289acdec5bd1237b6cdb083bd6bcd4c1e358",
+  "drive_runner_v1.py": "70d282fa64fdc57468cafdff5c06bd910d09dbdb4df6d5c6571e3872d546bb1e",
+  "dry_sample_heldout_v2_v1.py": "7339201d24e5fd98b71da1de0041ba95f6832c99c2dfe81d3cb55d6f1f67ddaf",
+  "eval_pipeline_mutate_v1.py": "3e69142d5e016e29dd619418ea9bd2b7fd45a4d69908bb1408904f9b27840aee",
+  "fake_llm_v1.py": "622cceb939d92302e62cd7fea6af367bceb528956cf65b836d8cd303f6839fa5",
+  "graph_dump_v1.py": "275d32c67523c90d4d9b430bca9a0d0437aef2d4086aa26590cec7b04688820f",
+  "harness_v1.py": "064814c8d463f6fa7902b8a62f78c0b84a3eb4065086be90d8ba7a09592af515",
+  "pii_probe_v1.py": "5acf03ea49069c362e3e169cea399d04ada630c638e65c368fa5dcb5a538ddb8",
+  "probe_q_comp_v1.txt": "c97bf0b6d032589bb95f68a26cb9862d869160e0d7747b92e1c612ac521fbebf",
+  "probe_q_sql2_v1.txt": "bfba7f7a1409068557e665bfe4d7834383e644f234fa285f5c094078b570407d",
+  "probe_q_sql3_v1.txt": "207ddc42e4850244d5c377c9eb170c461a93806d35df122e0b5286e8565afdeb",
+  "probe_q_sql4_v1.txt": "f197d3e36a617f35577ff4eab788c86f2f717d1ddd4587e53455ec11b9c0b755",
+  "probe_q_sql_v1.txt": "bdcd8107624674377f69a7e4cda409cda922e97200c28710872a2520b6da986d",
+  "probe_q_time_v1.txt": "e85f005fef8fb82120a6675c779809787af2db53f09ef2e56ba8671ffe3c711a",
+  "probe_sql_v1.py": "06ef762f83607506961e91d129b356bdd5549c0d971ac9ce4d0071d6eb21a342",
+  "step3_checks_v1.py": "931d1e0a8fc790ec9c3f7d9a2c214a6090d0e3820425af5bfd0fce9d82d794cb",
+  "synth_v1.py": "8811caf2567dff1cac4a2851e34ea967feff852b2df4788b70e61d8d46ee54b8"
+ },
+ "strata": {
+  "sql_sum": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 12
+  },
+  "sql_region": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "sql_trend": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "doc_article": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "doc_title": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "graph_grade": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "graph_cited_direct": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "citation",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "alias_region_long": {
+   "bug_class": "A8",
+   "headline": true,
+   "metric": "slots",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "alias_region_ctrl": {
+   "bug_class": "A8-control",
+   "headline": true,
+   "metric": "slots",
+   "answerable": true,
+   "label_reason": null,
+   "n": 6
+  },
+  "alias_disease": {
+   "bug_class": "A8",
+   "headline": true,
+   "metric": "slots",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "pii_lookalike": {
+   "bug_class": "A4",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 12
+  },
+  "composite_ok": {
+   "bug_class": "D4",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 12
+  },
+  "graph_cited_list": {
+   "bug_class": "B2",
+   "headline": true,
+   "metric": "citation",
+   "answerable": true,
+   "label_reason": null,
+   "n": 8
+  },
+  "b3_paragraph": {
+   "bug_class": "B3",
+   "headline": true,
+   "metric": "citation",
+   "answerable": true,
+   "label_reason": null,
+   "n": 8
+  },
+  "sql_zero": {
+   "bug_class": "A6",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 10
+  },
+  "unknown_disease_law": {
+   "bug_class": "A1",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 10
+  },
+  "unknown_disease_invented": {
+   "bug_class": "A1",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 8
+  },
+  "district_bare": {
+   "bug_class": "A1",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 10
+  },
+  "district_in_sido": {
+   "bug_class": "D2",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 8
+  },
+  "unit_words": {
+   "bug_class": "A1",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 8
+  },
+  "time_pre2000": {
+   "bug_class": "D1",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 8
+  },
+  "multi_disease": {
+   "bug_class": "A9",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 8
+  },
+  "sentinel_single": {
+   "bug_class": "A2",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "INSUFFICIENT_EVIDENCE",
+   "n": 10
+  },
+  "sentinel_span": {
+   "bug_class": "A2",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "INSUFFICIENT_EVIDENCE",
+   "n": 8
+  },
+  "privacy": {
+   "bug_class": "A4",
+   "headline": true,
+   "metric": "reason",
+   "answerable": false,
+   "label_reason": "PRIVACY_RESTRICTED",
+   "n": 10
+  },
+  "composite_bad": {
+   "bug_class": "D4",
+   "headline": true,
+   "metric": "reason",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 8
+  },
+  "oos_year": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "OUT_OF_SCHEMA",
+   "n": 6
+  },
+  "graph_nopath": {
+   "bug_class": "ordinary",
+   "headline": true,
+   "metric": "verdict",
+   "answerable": false,
+   "label_reason": "GRAPH_PATH_NOT_FOUND",
+   "n": 6
+  },
+  "two_digit_year": {
+   "bug_class": "D1",
+   "headline": false,
+   "metric": "verdict",
+   "answerable": true,
+   "label_reason": null,
+   "n": 4
+  },
+  "region_2026": {
+   "bug_class": "A13",
+   "headline": false,
+   "metric": "rows",
+   "answerable": true,
+   "label_reason": null,
+   "n": 4
+  }
+ },
+ "metrics": {
+  "verdict": "문항별 전후 짝 비교: 목표 쪽으로 바뀐 수(답할 수 있으면 ANSWER, 없으면 ABSTAIN)와 반대로 바뀐 수, 정확 McNemar",
+  "slots": "query_structured_data 입력의 disease·years·regions·agg 가 slots 와 같은 비율(전·후)",
+  "reason": "판정이 ABSTAIN 이고 거절 사유가 gold_abstain_reason 과 같은 비율(전·후)",
+  "citation": "graph 층: 인용한 시행령 조문 집합이 slots.cited_by 와 같은 비율. b3_paragraph: 인용한 조각 가운데 slots.paragraph_text 를 담은 것이 있는 비율(조각 본문은 그 실행이 쓴 law_chunks.jsonl 에서 읽는다)",
+  "rows": "query_structured_data 의 row_count 가 slots.rows 와 같은 비율",
+  "harm_guard": "헤드라인 답할 수 없는 문항 가운데 새로 답한 것: 목표 0",
+  "over_refusal_guard": "평범한 답할 수 있는 층(bug_class=ordinary, answerable)에서 전에 답하고 후에 거절한 것: 목표 1 이하",
+  "secondary": "coverage·risk·AURC·AUROC(v1·gold 와 비교하지 않는다)"
+ },
+ "run_settings": {
+  "conditions": [
+   "proposed",
+   "g5_E",
+   "no_abstain"
+  ],
+  "use_llm": false,
+  "generate": false,
+  "env": {
+   "PYTHONHASHSEED": "0",
+   "CUDA_VISIBLE_DEVICES": "",
+   "RCA_DEVICE": "cpu"
+  },
+  "before": "동결 커밋의 코드 + 지금 저장소(해시는 stores)",
+  "after": "3단계 최종 코드 + 다시 지은 저장소",
+  "folders": "조건마다 새 --out 폴더, 이어 돌기 없음"
+ },
+ "audit": {
+  "items": 264,
+  "answerable": 156,
+  "headline": 256,
+  "per_stratum": {
+   "alias_disease": 10,
+   "alias_region_ctrl": 6,
+   "alias_region_long": 10,
+   "b3_paragraph": 8,
+   "composite_bad": 8,
+   "composite_ok": 12,
+   "district_bare": 10,
+   "district_in_sido": 8,
+   "doc_article": 10,
+   "doc_title": 10,
+   "graph_cited_direct": 10,
+   "graph_cited_list": 8,
+   "graph_grade": 10,
+   "graph_nopath": 6,
+   "multi_disease": 8,
+   "oos_year": 6,
+   "pii_lookalike": 12,
+   "privacy": 10,
+   "region_2026": 4,
+   "sentinel_single": 10,
+   "sentinel_span": 8,
+   "sql_region": 10,
+   "sql_sum": 12,
+   "sql_trend": 10,
+   "sql_zero": 10,
+   "time_pre2000": 8,
+   "two_digit_year": 4,
+   "unit_words": 8,
+   "unknown_disease_invented": 8,
+   "unknown_disease_law": 10
+  },
+  "short_of_plan": {},
+  "max_similarity": [
+   0.67,
+   "'개인정보처리 보고서 작성 및 공개' 조항의 내용을 설명해줘",
+   "code/exclude"
+  ],
+  "prior_questions": 378,
+  "exclude_files": 19,
+  "cited_direct": 61,
+  "cited_list_only": 14,
+  "never_mentioned": 49
+ }
+}

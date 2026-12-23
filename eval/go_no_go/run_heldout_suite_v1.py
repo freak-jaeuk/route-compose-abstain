@@ -18,6 +18,12 @@ trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/go_no_go/runs_v1 과 
        ... --out eval/out/<이름> --only proposed --limit 10                               # 스모크
        ... --list                                                                          # 조건 나열
        python eval/go_no_go/analyze_heldout_v1.py --runs eval/out/<이름>
+heldout_v2(eval/qa/heldout_v2.jsonl, 동결 세트):
+       PYTHONHASHSEED=0 PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py --qa eval/qa/heldout_v2.jsonl \
+           --only proposed --out eval/out/<이름>        # 조건마다 새 폴더(heldout_v2.manifest.json 의 run_settings)
+       python eval/go_no_go/analyze_heldout_v2.py --before <폴더> --after <폴더> ...
+--qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 이어야 한다: 같은 길이의 질병 이름 두 개가 든 질문은 파서가 해시 순서로
+하나를 고르므로 실행마다 판정이 바뀔 수 있다.
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -69,11 +76,16 @@ def main() -> None:
     ap.add_argument("--stride", type=int, default=None,
                     help="k문항마다 1개 (스모크를 계열 전체에 걸치게)")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--qa", type=Path, default=HELDOUT, help="문항 파일(기본 eval/qa/heldout_v1.jsonl)")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
         sys.stdout.reconfigure(errors="backslashreplace")
 
-    gold = [json.loads(l) for l in HELDOUT.read_text(encoding="utf-8").split("\n") if l.strip()]
+    qa = (ROOT / args.qa).resolve()
+    if qa != HELDOUT.resolve() and os.environ.get("PYTHONHASHSEED") != "0" and not args.list:
+        sys.exit("--qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 으로 실행한다(같은 길이의 질병 이름 둘이 든 질문의 판정이 "
+                 "해시 순서에 따라 바뀐다)")
+    gold = [json.loads(l) for l in qa.read_text(encoding="utf-8").split("\n") if l.strip()]
     qids = {g["qid"] for g in gold}   # --limit·--stride 와 무관하게 held-out 전체
     if args.stride is not None and args.stride < 1 or args.limit is not None and args.limit < 1:
         ap.error("--stride 와 --limit 는 1 이상")
@@ -104,7 +116,7 @@ def main() -> None:
         if not todo:
             print(f"  {name:12s} 완료됨 건너뜀", flush=True)
             continue
-        tr = Tracer(out, run_id="heldout_v1", system=name, backbone=None,
+        tr = Tracer(out, run_id=qa.stem, system=name, backbone=None,
                     temperature=0.0, seed=0)
         t0 = time.perf_counter()
         for g in todo:
@@ -120,7 +132,10 @@ def main() -> None:
               f"{time.perf_counter()-t0:.0f}s → {out}", flush=True)
 
     print(f"\n새로 실행한 문항 {total}")
-    print(f"분석: python eval/go_no_go/analyze_heldout_v1.py --runs {shell_arg(runs)}")
+    if qa == HELDOUT.resolve():
+        print(f"분석: python eval/go_no_go/analyze_heldout_v1.py --runs {shell_arg(runs)}")
+    else:
+        print(f"분석: python eval/go_no_go/analyze_heldout_v2.py --before <수정 전 폴더> --after {shell_arg(runs)} ...")
 
 
 if __name__ == "__main__":
