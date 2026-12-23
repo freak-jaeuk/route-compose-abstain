@@ -20,6 +20,8 @@ from __future__ import annotations
 import time
 from typing import TypedDict
 
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.tracers.context import tracing_v2_callback_var
 from langgraph.graph import END, START, StateGraph
 
 from . import orchestrator as O
@@ -40,7 +42,7 @@ class S(TypedDict, total=False):
 def privacy_gate(s: S, config) -> dict:
     """라우팅보다 앞의 개인정보 게이트(run_query 0단계)."""
     try:
-        sql_tool.guard_pii(s["st"].question)
+        sql_tool.guard_pii(s["st"].question, O.safe_terms(config["configurable"]["agents"]))
     except sql_tool.SqlError as e:
         if e.reason in config["configurable"]["on"]:
             return {"stop": (e.reason, 0.02)}
@@ -136,14 +138,22 @@ APP = build()
 def run_query_graph(question: str, qid: str, tr, agents, system: str = "proposed", threshold: float = 0.5,
                     abstention: bool = True, use_llm: bool = True, generate: bool = True,
                     abstain_on: frozenset[str] | None = None) -> RunState:
-    """orchestrator.run_query 와 같은 서명·반환값. tr.query(qid) 컨텍스트 안에서 부른다."""
+    """orchestrator.run_query 와 같은 서명·반환값. tr.query(qid) 컨텍스트 안에서 부른다.
+    반복문 판처럼 질문과 상태를 밖으로 보내지 않는다: 환경 변수(LANGSMITH_TRACING·LANGCHAIN_TRACING_V2·
+    LANGCHAIN_TRACING 등)가 무엇이든 LangSmith 같은 추적 서버에 아무것도 보내지 않는다."""
     on = (O.ALL_TRIGGERS if abstention else frozenset()) if abstain_on is None else abstain_on
     st = RunState(run_id=tr.run_fields.get("run_id", "?"), qid=qid, question=question, system=system,
                   budget=Budget(deadline_ms=180_000))
     cfg = {"recursion_limit": RECURSION_LIMIT,
            "configurable": {"tr": tr, "agents": agents, "on": on, "use_llm": use_llm, "generate": generate,
                             "threshold": threshold, "t0": time.perf_counter()}}
-    return APP.invoke({"st": st}, cfg)["st"]
+    # langchain_core 는 이 자리에 추적기가 있으면 환경 변수로 LangSmith 추적기를 만들지 않는다. 아무 일도 않는 처리기를
+    # 둔다(langsmith.tracing_context(enabled=False) 만으로는 LANGCHAIN_TRACING 이 켜져 있을 때 RuntimeError 로 멈춘다)
+    tok = tracing_v2_callback_var.set(BaseCallbackHandler())
+    try:
+        return APP.invoke({"st": st}, cfg)["st"]
+    finally:
+        tracing_v2_callback_var.reset(tok)
 
 
 ENGINES = {"loop": O.run_query, "graph": run_query_graph}
@@ -191,7 +201,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
             calls["n"] += 1
             return late is not None and calls["n"] == late + 1
 
-        def fake_pii(q):
+        def fake_pii(q, safe_terms=()):
             if pii:
                 raise sql_tool.SqlError("PRIVACY_RESTRICTED", "x")
 
@@ -208,6 +218,43 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
                 for x in tr.path.read_text(encoding="utf-8").split("\n") if x]
         tr.path.unlink()
         return {k: v for k, v in st.__dict__.items() if k != "budget"}, rows   # evidence 는 dict 로 덧붙는다(model_dump 는 경고)
+
+    # 추적 서버: LangSmith 환경 변수가 켜져 있어도(옛 LANGCHAIN_TRACING 포함) run_query_graph 는 아무것도 보내지 않고
+    # 멈추지도 않는다. 127.0.0.1 의 기록기를 추적 서버로 두고 한 질문을 돌린 뒤, 보낼 것을 다 보낼 때까지 기다린다
+    import os
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from langchain_core.tracers.langchain import wait_for_all_tracers
+
+    seen: list = []
+
+    class Recorder(BaseHTTPRequestHandler):
+        def _rec(self):
+            seen.append((self.command, self.path))
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+        do_GET = do_POST = do_PATCH = _rec
+
+        def log_message(self, *a):
+            pass
+
+    rec_srv = HTTPServer(("127.0.0.1", 0), Recorder)
+    threading.Thread(target=rec_srv.serve_forever, daemon=True).start()
+    env = {"LANGSMITH_TRACING": "true", "LANGCHAIN_TRACING": "true", "LANGSMITH_API_KEY": "x",
+           "LANGSMITH_ENDPOINT": f"http://127.0.0.1:{rec_srv.server_port}"}
+    os.environ.update(env)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            run(run_query_graph, SCRIPTS[0], O.ALL_TRIGGERS, True, d)
+        wait_for_all_tracers()
+    finally:
+        for k in env:
+            os.environ.pop(k)
+        rec_srv.shutdown()
+    assert not seen, f"추적 서버로 보냈다: {seen}"
 
     n = 0
     with tempfile.TemporaryDirectory() as d:

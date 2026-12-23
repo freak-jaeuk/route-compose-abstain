@@ -31,7 +31,7 @@ _ap = argparse.ArgumentParser()
 _ap.add_argument("--out", type=Path, default=OUT, help="쓸 경로(기본: 커밋된 confirmation.jsonl)")
 OUT = _ap.parse_args().out.resolve()
 
-con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+con = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True)   # as_uri: 경로의 #·?·% 를 이스케이프한다
 q = lambda s, *a: list(con.execute(s, a))
 
 # ---------- 저장소에서 사실 수집 ----------

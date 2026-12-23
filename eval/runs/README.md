@@ -43,8 +43,9 @@ generation is disabled holds as stated.
 Both bugs are fixed at the source (`src/rca/orchestrator.py`, `eval/run_eval.py`,
 `eval/shapley.py`, `eval/run_confirmation.py`): these runners now write `backbone: null`, and a `route` step
 records `kind: "rules"` when the rule router ran. Rows already in these files keep the old values. The runners
-no longer write into this folder; a resumed run in an `--out` folder that already holds old rows (for example a
-copy of these files) appends rows with the new values to that file. The demo server (`src/rca/api.py`) also writes
+no longer write into this folder, and they refuse to resume in an `--out` folder whose finished rows lack the
+`engine` and `data` fields that runners now write (a copy of these files, for example) or name another engine or
+store; `eval/shapley.py` still computes from such a copy when every condition in it is complete. The demo server (`src/rca/api.py`) also writes
 `backbone: null` to `data/runs/api.jsonl`; its `route` and `generate_answer` lines name the model that the LLM reply
 reported (`model`) when an LLM ran. Re-running all 33 conditions
 purely to correct two labels would cost ~4.5 h and change no result, so it has not been done.

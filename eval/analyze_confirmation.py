@@ -19,6 +19,9 @@ RUNS, OUT = analysis_paths(sys.argv[1] if len(sys.argv) > 1 else None,
 items = {x["qid"]: x for x in (json.loads(l) for l in open(ROOT / "eval/qa/confirmation.jsonl"))}
 rows, corrupt = read_traces(RUNS)
 if corrupt:
+    if RUNS == ROOT / "eval/runs_confirmation":   # 커밋된 기준선에는 깨진 줄이 없다: 커밋된 요약을 덮지 않고 멈춘다
+        sys.exit(f"{RUNS}: 깨진 줄·끝나지 않은 시도 {len(corrupt)}개(예: {corrupt[0]}) — 커밋된 기준선이 온전하지 않다"
+                 "(git status 로 확인하라)")
     print(f"⚠ 깨진 줄 {len(corrupt)}")
 other = sorted(all_qids(RUNS) - set(items), key=str)   # 폴더의 모든 줄(끝나지 않은 시도의 줄도)
 if other:

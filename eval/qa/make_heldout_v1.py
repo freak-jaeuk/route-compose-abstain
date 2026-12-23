@@ -65,7 +65,7 @@ PLAN_UNANS = {"oos_year": 7, "oos_granularity": 7, "oos_disease": 7,
 
 # ── 스토어 읽기 ────────────────────────────────────────────────────
 def load_stores() -> dict:
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    con = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True)   # as_uri: 경로의 #·?·% 를 이스케이프한다
     q = lambda s, p=(): list(con.execute(s, p))
 
     stats_diseases = {r[0] for r in q("SELECT DISTINCT disease FROM infectious_stats")}
@@ -298,7 +298,7 @@ def build() -> list[dict]:
 
 # ── 감사 (라벨이 스토어와 일치하는지 재확인 — 생성과 다른 경로로) ─────
 def audit(items: list[dict], S: dict, gold_qs: set) -> None:
-    con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+    con = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True)   # as_uri: 경로의 #·?·% 를 이스케이프한다
     cell = lambda d, y, r: [x[0] for x in con.execute(
         "SELECT cases FROM infectious_stats WHERE disease=? AND year=? AND region=?", (d, y, r))]
 

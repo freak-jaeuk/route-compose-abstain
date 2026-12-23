@@ -8,6 +8,7 @@
 두 조건이 같은 60문항을 공유하므로 문항을 쌍으로 재표집한다(paired bootstrap).
 
 용례:  python eval/bootstrap_ci.py [--B 10000]
+자체 검사: python eval/bootstrap_ci.py --selftest (지어낸 조건, 파일을 읽거나 쓰지 않는다)
 """
 
 from __future__ import annotations
@@ -111,15 +112,17 @@ def ci(vals, alpha=0.05):
 
 
 def _assert_complete(by, gold):
-    """조건별 문항 수가 gold와 다르면 즉시 실패한다.
+    """조건별 문항 집합이 gold와 다르면 즉시 실패한다. 수만 맞춰 보면 g060 자리에 다른 문항이 든 조건도 통과하고,
+    짝 재표집이 공통 59문항으로 조용히 줄어든다.
 
     부분 실행된 trace로도 지표가 '그럴듯하게' 계산되는 것이 이 파이프라인의 실제 위험이다
     (리뷰어가 17/60 실행분으로 계산된 수치를 본 사례가 있다).
     """
     for system, rs in by.items():
-        n = len(rs) if isinstance(rs, list) else len(rs)
-        if n != len(gold):
-            raise SystemExit(f"INCOMPLETE: {system} has {n}/{len(gold)} queries in eval/runs — 커밋된 기준선이 온전하지 않다(git status 로 확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다")
+        if set(rs) != set(gold):   # rs: {qid: _run 줄}
+            raise SystemExit(f"INCOMPLETE: {system} 의 문항 {len(rs)}개가 gold {len(gold)}개와 다르다(빠짐 {len(set(gold) - set(rs))}, "
+                             f"gold 밖 {len(set(rs) - set(gold))}) in eval/runs — 커밋된 기준선이 온전하지 않다(git status 로 "
+                             "확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다")
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -189,5 +192,19 @@ def main() -> None:
     print(f"→ {out.relative_to(ROOT)}")
 
 
+def selftest() -> None:
+    """지어낸 조건으로 문항 집합 검사를 본다(파일을 읽거나 쓰지 않는다)."""
+    gold = {f"g{i:03d}": {} for i in range(1, 4)}
+    _assert_complete({"proposed": dict.fromkeys(gold), "no_abstain": dict.fromkeys(gold)}, gold)
+    for rs in ({"g001": 0, "g002": 0}, {"g001": 0, "g002": 0, "x999": 0}):   # 빠진 문항, 수는 같고 다른 문항
+        try:
+            _assert_complete({"proposed": dict.fromkeys(gold), "no_abstain": rs}, gold)
+        except SystemExit as e:
+            assert "INCOMPLETE" in str(e), e
+        else:
+            raise AssertionError(f"문항 집합이 gold 와 다른 조건을 받아들였다: {sorted(rs)}")
+    print("bootstrap_ci selftest OK")
+
+
 if __name__ == "__main__":
-    main()
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

@@ -24,6 +24,8 @@ data/law/
 data/documents/
 data/graph/idc.kuzu*
 data/runs/
+# 다시 지은 저장소(RCA_DATA_DIR=data_v2). 기준 저장소 data/ 와 나란히 둔다
+data_v2/
 
 # LaTeX 빌드 산출물
 paper/*.aux

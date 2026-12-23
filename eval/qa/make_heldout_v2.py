@@ -11,20 +11,28 @@
     낱말 Jaccard 0.8 이상)을 쓰지 않는다. 슬롯을 가린 문장 틀도 기존 세트와 같으면 안 된다. --exclude 로 준 파일(조사 때 쓴
     탐침·시험 문장)과 저장소 코드의 예시 문장에 나온 열린 어휘(시군구 이름·지어낸 병명·사람 이름·2000년 이전 연도·질병 쌍)도
     쓰지 않는다.
+  - --exclude 파일에서 문항 뽑기(build)가 쓰는 것은 multi_disease 층의 질병 쌍 거르기뿐이다. 동결 때 준 19개 파일(이름·sha256
+    은 manifest 의 exclude_files, 파일은 커밋하지 않는다)이 거른 쌍을 eval/qa/heldout_v2.exclude_pairs.json 에 커밋해 늘 읽는다
+    (2026-12-22): 파일 없이 `--out <새 경로>` 로 커밋된 세트와 같은 바이트를 다시 만든다(--check 가 확인한다).
   - 문항마다 metric 이 정해져 있다(manifest 의 strata 표): verdict(판정이 목표대로 바뀌는가), slots(SQL 도구에 들어간 질병·연도·
     지역·집계가 맞는가), reason(거절 사유가 맞는가), citation(인용한 근거가 맞는가), rows(행 수). 지표는 실행 전에 이 파일과
     manifest 로 고정한다.
-  - 출력 파일이 이미 있고 내용이 다르면 멈춘다(동결된 세트를 덮지 않는다).
+  - 이미 있는 세트·manifest 는 덮지 않는다. 세트가 같은 바이트로 이미 있으면 manifest 의 set_sha256·stores 만 확인하고
+    아무것도 쓰지 않는다. 세트가 다르거나, 세트는 없는데 <이름>.manifest.json 이 있거나, --out 이 .jsonl 이 아니면 멈춘다.
 
-실행:  python eval/qa/make_heldout_v2.py [--exclude 파일 ...] [--out 경로] [--audit]
+실행:  python eval/qa/make_heldout_v2.py [--exclude 파일 ...] [--out 경로.jsonl] [--audit | --check | --selftest]
        --audit 은 감사표만 찍고 쓰지 않는다. 쓰면 같은 폴더에 <이름>.manifest.json 도 쓴다(seed, 파일·저장소 해시, 감사 요약,
        층 표, 실행 설정). --exclude 파일은 이름과 sha256 만 manifest 에 적는다(경로는 적지 않는다).
+       --check 는 아무것도 쓰지 않고 문장도 찍지 않는다(문항 id·규칙·파일:줄만): (a) 커밋된 제외 쌍으로 다시 만든 세트가 커밋된
+       세트와 같은 바이트이고 manifest 의 set_sha256·stores 가 맞는지, (b) 커밋된 문항이 지금 코드·기존 세트에 대어 감사를
+       통과하는지(제외 파일 없이). 코드를 고친 뒤 돌린다. --selftest 는 쓰기 규칙과 --check 출력의 자체 검사다(임시 폴더).
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import random
 import re
@@ -41,6 +49,7 @@ LAW = ROOT / "data/law/idc_law.json"
 ENF = ROOT / "data/law/idc_enforce.json"
 LAWDIS = ROOT / "data/law/law_grade_diseases.json"
 OUT = ROOT / "eval/qa/heldout_v2.jsonl"
+EXCLUDE_PAIRS = ROOT / "eval/qa/heldout_v2.exclude_pairs.json"   # 동결 때의 --exclude 파일이 거른 질병 쌍(커밋한 입력)
 PRIOR_SETS = ["eval/qa/gold.jsonl", "eval/qa/confirmation.jsonl", "eval/qa/heldout_v1.jsonl", "eval/qa/demo_gold.jsonl",
               "eval/qa/gold_prev_oldstore.jsonl"]
 # 예시·자체 검사 문장이 든 코드(글로만 읽는다): 열린 어휘와 문장 겹침 검사에 쓴다
@@ -91,7 +100,7 @@ INVENTED = ["푸른반점열", "모래늪열", "은사슬증", "북녘진드기�
 NAMES = ["윤서준", "장하은", "임도윤", "오지우", "신예린", "권태오", "송다인", "유시온", "배준서", "문채원", "남궁별", "황보윤"]
 
 # ── 저장소·법령 읽기 ─────────────────────────────────────────────────────
-con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
+con = sqlite3.connect(DB.resolve().as_uri() + "?mode=ro", uri=True)   # as_uri: 경로의 #·?·% 를 이스케이프한다
 
 
 def q(sql: str, p=()) -> list:
@@ -228,15 +237,17 @@ def mask(text: str) -> str:
     return norm(t)
 
 
-PRIOR = []   # (출처, 문장)
+PRIOR = []   # (출처 '파일:줄', 문장)
 for f in PRIOR_SETS:
-    PRIOR += [(Path(f).name, json.loads(line)["question"])
-              for line in (ROOT / f).read_text(encoding="utf-8").split("\n") if line.strip()]
+    PRIOR += [(f"{f}:{i}", json.loads(line)["question"])
+              for i, line in enumerate((ROOT / f).read_text(encoding="utf-8").split("\n"), 1) if line.strip()]
 PRIOR_DY = {(d, y) for _, s in PRIOR for d in disease_names(s) for y in (years(s) or {None})}
 PRIOR_ART = {a for _, s in PRIOR for a in articles(s)}
 PRIOR_D = {d for _, s in PRIOR for d in disease_names(s)}
 PRIOR_GRADE_D = {d for _, s in PRIOR if re.search(r"급|분류", s) for d in disease_names(s)}   # 급수를 물은 병
-PRIOR_MASK = {mask(s) for _, s in PRIOR}
+PRIOR_MASK = {mask(s): src for src, s in reversed(PRIOR)}   # 문장 틀 → 처음 나온 출처
+# 동결 때의 --exclude 파일 가운데 build 가 쓴 것(multi_disease 에서 거른 질병 쌍). 파일 없이도 같은 세트를 다시 만든다
+EX_PAIRS = {frozenset(p) for p in json.loads(EXCLUDE_PAIRS.read_text(encoding="utf-8"))["pairs"]}
 
 
 # ── 문장 도우미 ──────────────────────────────────────────────────────────
@@ -541,7 +552,7 @@ def build(rng: random.Random, exclude_text: str) -> list[dict]:
             f"{y} < {YEAR_MIN}: outside kdca.db")
     both = lambda a, b: [y for y in range(YEAR_MIN, DATA_MAX + 1) if (cell(a, y) or 0) > 0 and (cell(b, y) or 0) > 0]
     ex_lines = exclude_text.split("\n") + [s for _, s in PRIOR]
-    seen_pair = lambda a, b: any(a in line and b in line for line in ex_lines)   # 탐침·기존 문장에 함께 나온 쌍
+    seen_pair = lambda a, b: frozenset((a, b)) in EX_PAIRS or any(a in line and b in line for line in ex_lines)   # 탐침·기존 문장에 함께 나온 쌍
     pairs = [(a, b) for a in plain for b in plain if a < b and not (a in b or b in a) and both(a, b) and not seen_pair(a, b)]
     for _ in range(PLAN["multi_disease"]):
         a, b = pick("multi_disease", [p for p in pairs if not (used["multi_disease_d"][p[0]] or used["multi_disease_d"][p[1]])],
@@ -617,46 +628,47 @@ def build(rng: random.Random, exclude_text: str) -> list[dict]:
 
 
 def audit(items: list[dict], exclude: dict[str, str]) -> dict:
-    """문제가 있으면 멈춘다. 요약 dict 를 돌려준다."""
+    """요약 dict 를 돌려준다. 실패(fails)는 (규칙, qid, 어디, 설명): 어디는 걸린 코드·제외 파일·기존 세트의 '파일:줄'
+    (없으면 '-'). 문장은 설명에만 든다(--check 는 앞의 셋만 찍는다)."""
     fails = []
-    code_text = "\n".join((ROOT / f).read_text(encoding="utf-8") for f in CODE_TEXT if (ROOT / f).exists())
-    other_text = code_text + "\n" + "\n".join(exclude.values()) + "\n" + "\n".join(s for _, s in PRIOR)
-    lines_other = other_text.split("\n")
+    lines = [(f"{f}:{i}", t) for f in CODE_TEXT if (ROOT / f).exists()
+             for i, t in enumerate((ROOT / f).read_text(encoding="utf-8").split("\n"), 1)]
+    lines += [(f"{name}:{i}", t) for name, text in exclude.items() for i, t in enumerate(text.split("\n"), 1)]
+    code_q = [(w, s) for w, t in lines for s in re.findall(r"[\"']([^\"'\n]{8,80})[\"']", t) if re.search(r"[가-힣]", s)]
+    lines += PRIOR   # 코드·제외 파일·기존 세트의 줄
+    first = lambda hit: next((w for w, t in lines if hit(t)), None)   # 처음 걸린 줄의 '파일:줄'
     g3 = lambda s: {s[i:i + 3] for i in range(len(s) - 2)}
     tok = lambda s: set(re.findall(r"[가-힣A-Za-z0-9]+", s))
     jac = lambda a, b: len(a & b) / len(a | b) if a | b else 0.0
-    prior_n = [(src, norm(s), g3(norm(s)), tok(s)) for src, s in PRIOR]
-    code_q = [s for s in re.findall(r"[\"']([^\"'\n]{8,80})[\"']", code_text + "\n".join(exclude.values()))
-              if re.search(r"[가-힣]", s)]
-    prior_n += [("code/exclude", norm(s), g3(norm(s)), tok(s)) for s in code_q]
+    prior_n = [(src, norm(s), g3(norm(s)), tok(s)) for src, s in PRIOR + code_q]
     worst = (0.0, "", "")
     seen = Counter(norm(it["question"]) for it in items)
     for it in items:
-        qn, s = norm(it["question"]), it["question"]
+        qn, s, qid = norm(it["question"]), it["question"], it["qid"]
         if seen[qn] > 1:
-            fails.append(f"A1 같은 문장이 둘: {s}")
+            fails.append(("A1", qid, "-", f"A1 같은 문장이 둘: {s}"))
         for src, pn, pg, pt in prior_n:
             c3, tj = jac(g3(qn), pg), jac(tok(s), pt)
             if pn == qn or c3 >= 0.8 or tj >= 0.8:
-                fails.append(f"A2 기존 문장과 겹침({src}, 3-gram {c3:.2f}, 낱말 {tj:.2f}): {s}")
+                fails.append(("A2", qid, src, f"A2 기존 문장과 겹침({src}, 3-gram {c3:.2f}, 낱말 {tj:.2f}): {s}"))
             if max(c3, tj) > worst[0]:
                 worst = (max(c3, tj), s, src)
         if mask(s) in PRIOR_MASK:
-            fails.append(f"A4 슬롯을 가린 틀이 기존 세트와 같다: {s}")
+            fails.append(("A4", qid, PRIOR_MASK[mask(s)], f"A4 슬롯을 가린 틀이 기존 세트와 같다: {s}"))
         sl = it["slots"]
         opened = [sl.get("place", "").split()[-1] if sl.get("place") else None, sl.get("person")]   # 시도 이름은 닫힌 목록
         opened += [sl["disease"]] if it["stratum"] == "unknown_disease_invented" else []
         opened += [f"{y}년" for y in sl.get("years", []) if y and y < YEAR_MIN - 10]
         for w in filter(None, opened):
             for part in str(w).split():
-                if part in other_text:
-                    fails.append(f"A3 열린 어휘 '{part}' 가 기존 세트·코드·제외 파일에 있다: {s}")
+                if at := first(lambda t: part in t):
+                    fails.append(("A3", qid, at, f"A3 열린 어휘 '{part}' 가 기존 세트·코드·제외 파일에 있다: {s}"))
         if "diseases" in sl:
             a, b = sl["diseases"]
-            if any(a in line and b in line for line in lines_other):
-                fails.append(f"A3 질병 쌍이 한 줄에 함께 나온 적이 있다: {s}")
-    if any(it["question"] in other_text for it in items):
-        fails.append("A2 기존 텍스트에 그대로 든 문장이 있다")
+            if at := first(lambda t: a in t and b in t):
+                fails.append(("A3", qid, at, f"A3 질병 쌍이 한 줄에 함께 나온 적이 있다: {s}"))
+        if at := first(lambda t: s in t):
+            fails.append(("A2", qid, at, f"A2 기존 텍스트에 그대로 든 문장이 있다: {s}"))
     # A5 라벨 재유도: 저장소를 다시 읽어 SQL 층의 라벨을 확인한다
     for it in items:
         sl, st = it["slots"], it["stratum"]
@@ -664,27 +676,27 @@ def audit(items: list[dict], exclude: dict[str, str]) -> dict:
                   "composite_ok") and "disease" in sl and "years" in sl:
             r = (sl.get("regions") or ["전국"])[0]
             if not (cell(sl["disease"], sl["years"][0], r) or 0) > 0:
-                fails.append(f"A5 답할 수 있는데 칸이 0 이하: {it['qid']} {sl}")
+                fails.append(("A5", it["qid"], "-", f"A5 답할 수 있는데 칸이 0 이하: {it['qid']} {sl}"))
         if st == "sql_zero" and cell(sl["disease"], sl["years"][0], (sl["regions"] or ["전국"])[0]) != 0:
-            fails.append(f"A5 0 칸이 아니다: {it['qid']}")
+            fails.append(("A5", it["qid"], "-", f"A5 0 칸이 아니다: {it['qid']}"))
         if st == "sentinel_single" and cell(sl["disease"], sl["years"][0], (sl["regions"] or ["전국"])[0]) != -1:
-            fails.append(f"A5 -1 칸이 아니다: {it['qid']}")
+            fails.append(("A5", it["qid"], "-", f"A5 -1 칸이 아니다: {it['qid']}"))
         if st in ("graph_cited_direct", "graph_cited_list") and not sl["cited_by"]:
-            fails.append(f"A5 인용한 시행령이 없다: {it['qid']}")
+            fails.append(("A5", it["qid"], "-", f"A5 인용한 시행령이 없다: {it['qid']}"))
     # A6 조사: 조문 번호 뒤의 조사가 받침과 맞는다(병 이름 뒤 조사는 fill 이 josa 로 붙인다)
     for a, b in (("제70조의6", "이"), ("제34조의2", "가"), ("제83조", "가"), ("수두", "가"), ("SFTS", "가"), ("MERS", "가"),
                  ("CRE 감염증", "이"), ("크로이츠펠트-야콥병(CJD) 및 변종크로이츠펠트-야콥병(vCJD)", "이"), ("풍진(선천성)", "이")):
         if josa(a, "이", "가") != b:
-            fails.append(f"A6 josa({a}) 가 {b} 가 아니다")
+            fails.append(("A6", "-", "eval/qa/make_heldout_v2.py", f"A6 josa({a}) 가 {b} 가 아니다"))
     for it in items:
         for m in re.finditer(r"제\d+조(?:의(\d+))?(은|는|을|를|이|가)(?=\s)", it["question"]):
             ref = m.group(0)[:-1]
             want = {"은": "은는", "는": "은는", "을": "을를", "를": "을를", "이": "이가", "가": "이가"}[m.group(2)]
             if m.group(2) != josa(ref, want[0], want[1]):
-                fails.append(f"A6 조사: {it['question']}")
+                fails.append(("A6", it["qid"], "-", f"A6 조사: {it['question']}"))
     # A7 src/rca 를 불러오지 않았다
     if [m for m in sys.modules if m == "rca" or m.startswith(("rca.", "scripts"))]:
-        fails.append("A7 src/rca 나 scripts 를 불러왔다")
+        fails.append(("A7", "-", "-", "A7 src/rca 나 scripts 를 불러왔다"))
     n = Counter(it["stratum"] for it in items)
     short = {s: (n[s], PLAN[s]) for s in PLAN if n[s] != PLAN[s]}
     summary = {"items": len(items), "answerable": sum(it["answerable"] for it in items),
@@ -699,12 +711,119 @@ def sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def stores() -> dict:
+    return {p.relative_to(ROOT).as_posix(): sha(p) for p in (DB, LAW, ENF, LAWDIS)}
+
+
+def verify(man: Path, text: str) -> list[str]:
+    """세트 글 text 가 manifest 와 맞지 않는 항목(set_sha256, 저장소 해시). manifest 가 없으면 그것을 적는다."""
+    if not man.is_file():
+        return [f"{man.name} 없음"]
+    m = json.loads(man.read_text(encoding="utf-8"))
+    bad = [] if m.get("set_sha256") == hashlib.sha256(text.encode("utf-8")).hexdigest() else ["set_sha256"]
+    return bad + [f"stores[{k}]" for k, v in stores().items() if (m.get("stores") or {}).get(k) != v]
+
+
+def write(out: Path, text: str, manifest: dict) -> None:
+    """세트(out)와 <이름>.manifest.json 을 쓴다. 이미 있는 파일은 덮지 않는다: 같은 바이트의 세트가 있으면 manifest 와 맞는지만
+    확인하고 아무것도 쓰지 않는다(동결 기록 — 커밋·감사 — 을 지킨다). 다른 세트가 있거나, 세트는 없는데 manifest 가 있으면
+    (그 이름의 다른 세트) 멈춘다. manifest 이름이 세트 이름에서 나오므로 out 은 .jsonl 이어야 한다."""
+    if out.suffix != ".jsonl":
+        raise SystemExit(f"{out}: --out 은 .jsonl 파일이다(manifest 이름 <이름>.manifest.json 이 그 이름에서 나온다)")
+    man = out.with_suffix(".manifest.json")
+    if out.exists():
+        if not out.is_file() or out.read_bytes() != text.encode("utf-8"):
+            raise SystemExit(f"{out}: 이미 있고 내용이 다르다 — 동결된 세트를 덮지 않는다. 새 세트는 --out 으로 다른 경로에 쓴다")
+        if bad := verify(man, text):
+            raise SystemExit(f"{out}: 같은 세트가 이미 있지만 {man.name} 와 맞지 않는다({', '.join(bad)}) — 아무것도 쓰지 않았다")
+        print(f"\n{out}: 같은 세트가 이미 있다 — {man.name} 의 set_sha256·stores 가 맞다. 아무것도 쓰지 않았다")
+        return
+    if man.exists():
+        raise SystemExit(f"{man}: 이미 있다 — 다른 세트의 manifest 를 덮지 않는다. --out 을 다른 이름으로 준다")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x", encoding="utf-8") as f:
+        f.write(text)
+    with man.open("x", encoding="utf-8") as f:
+        f.write(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n")
+    print(f"\n→ {out} ({text.count(chr(10))}문항), {man.name}")
+
+
+def check() -> int:
+    """--check: 아무것도 쓰지 않고 문장(질문·슬롯)을 찍지 않는다 — 문항 id·규칙·파일:줄만. 실패 수를 돌려준다."""
+    committed = OUT.read_bytes()
+    old = [json.loads(line) for line in committed.decode("utf-8").split("\n") if line.strip()]
+    new = build(random.Random(SEED), "")
+    n_bad = 0
+    if "".join(json.dumps(it, ensure_ascii=False) + "\n" for it in new).encode("utf-8") == committed:
+        print(f"(a) 커밋된 제외 쌍({EXCLUDE_PAIRS.name})으로 다시 만든 세트 = 커밋된 {OUT.name} ({len(old)}문항, "
+              f"sha256 {sha(OUT)[:12]}…)")
+    else:
+        diff = [(o.get("qid") or n.get("qid")) for o, n in itertools.zip_longest(old, new, fillvalue={}) if o != n]
+        print(f"(a) 실패: 다시 만든 세트가 커밋된 {OUT.name} 와 다르다 — 문항 {len(diff)}개: {', '.join(diff)}")
+        n_bad += 1
+    man = OUT.with_suffix(".manifest.json")
+    bad = verify(man, committed.decode("utf-8"))
+    print(f"    {man.name}: " + (f"실패 — 맞지 않는다: {', '.join(bad)}" if bad else "set_sha256·stores 가 맞다"))
+    n_bad += len(bad)
+    if man.is_file() and (g := json.loads(man.read_text(encoding="utf-8")).get("generator_sha256")) != sha(Path(__file__)):
+        print(f"    생성기 sha256 {sha(Path(__file__))[:12]}… (manifest 는 동결 때의 {str(g)[:12]}… — 그 뒤 고쳤다. 세트 바이트는 위에서 확인)")
+    s = audit(old, {})
+    score, question, where = s["max_similarity"]
+    worst = next((it["qid"] for it in old if it["question"] == question), "-")
+    print(f"(b) 커밋된 문항을 지금 코드·기존 세트에 대어 감사(제외 파일 없이): 실패 {len(s['fails'])}건, "
+          f"가장 비슷한 쌍 {score} ({worst} ~ {where})")
+    for rule, qid, at, _ in s["fails"]:
+        print(f"    {rule} {qid} {at}")
+    return n_bad + len(s["fails"])
+
+
+def selftest() -> None:
+    """쓰기 규칙(write)·제외 쌍(build)·--check 출력(audit 의 실패 항목)의 자체 검사. 임시 폴더에만 쓴다."""
+    import tempfile
+    assert "".join(json.dumps(it, ensure_ascii=False) + "\n" for it in build(random.Random(SEED), "")).encode("utf-8") \
+        == OUT.read_bytes(), "커밋된 제외 쌍으로 다시 만든 세트가 커밋된 세트와 다르다"
+    with tempfile.TemporaryDirectory() as d:
+        s, text = Path(d) / "s.jsonl", '{"qid": "x"}\n'
+        man = {"set_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(), "stores": stores(), "git_head": "a"}
+        write(s, text, man)
+        m0 = s.with_suffix(".manifest.json").read_bytes()
+        write(s, text, {**man, "git_head": "b"})   # 같은 세트를 다시 만들면 확인만 한다
+        assert s.with_suffix(".manifest.json").read_bytes() == m0, "같은 세트를 다시 만들 때 manifest 를 다시 썼다"
+        t = Path(d) / "t.jsonl"
+        t.with_suffix(".manifest.json").write_text("{}", encoding="utf-8")   # 세트 없이 manifest 만 있는 이름
+        s.with_suffix(".manifest.json").write_text(json.dumps({**man, "stores": {}}), encoding="utf-8")   # 해시가 다르다
+        for path, body, why in ((s, '{"qid": "y"}\n', "내용이 다르다"), (t, text, "manifest 를 덮지 않는다"),
+                                (Path(d) / "s", text, ".jsonl 파일이다"), (s, text, "맞지 않는다(stores")):
+            before = {p.name: p.read_bytes() for p in Path(d).iterdir()}
+            try:
+                write(path, body, man)
+            except SystemExit as e:
+                assert why in str(e), (why, e)
+            else:
+                raise AssertionError(f"덮거나 써서는 안 되는 경우에 썼다: {why}")
+            assert {p.name: p.read_bytes() for p in Path(d).iterdir()} == before, f"거부하면서 파일을 바꿨다: {why}"
+    # --check 는 (규칙, qid, 파일:줄)만 찍는다: 기존 세트의 문장을 그대로 쓴 문항은 그 줄을 가리키고 문장은 앞의 셋에 없다
+    src, q = PRIOR[0]
+    fails = audit([{"qid": "z1", "question": q, "stratum": "sql_sum", "slots": {}, "answerable": True, "headline": True}],
+                  {})["fails"]
+    assert {(r, w) for r, _, w, _ in fails} >= {("A2", src)}, fails
+    assert all(q not in " ".join(f[:3]) and re.fullmatch(r"-|\S+:\d+|\S+\.py", f[2]) for f in fails), fails
+    print("make_heldout_v2 selftest OK")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--exclude", nargs="*", type=Path, default=[], help="열린 어휘·문장 겹침을 피할 파일(탐침·시험 문장)")
-    ap.add_argument("--out", type=Path, default=OUT, help="쓸 경로(기본: eval/qa/heldout_v2.jsonl)")
+    ap.add_argument("--out", type=Path, default=OUT, help="쓸 .jsonl 경로(기본: eval/qa/heldout_v2.jsonl). 이미 있는 파일은 덮지 않는다")
     ap.add_argument("--audit", action="store_true", help="감사표만 찍고 쓰지 않는다")
+    ap.add_argument("--check", action="store_true",
+                    help="쓰지 않고 문장도 찍지 않고 확인만: 커밋된 세트의 재현·manifest 해시·지금 코드에 대한 감사")
+    ap.add_argument("--selftest", action="store_true", help="쓰기 규칙의 자체 검사(임시 폴더)")
     args = ap.parse_args()
+    if args.check:
+        raise SystemExit(1 if check() else 0)
+    if args.selftest:
+        return selftest()
     exclude = {f.name: f.read_text(encoding="utf-8", errors="replace") for f in args.exclude}
     items = build(random.Random(SEED), "\n".join(exclude.values()))
     summary = audit(items, exclude)
@@ -716,14 +835,12 @@ def main() -> None:
     if summary["fails"]:
         print("\n== 감사 실패")
         for f in summary["fails"]:
-            print(" -", f)
+            print(" -", f[3])
         raise SystemExit(f"감사 실패 {len(summary['fails'])}건 — 쓰지 않았다")
     if args.audit:
         return
     out = args.out.resolve()
     text = "".join(json.dumps(it, ensure_ascii=False) + "\n" for it in items)
-    if out.exists() and out.read_text(encoding="utf-8") != text:
-        raise SystemExit(f"{out}: 이미 있고 내용이 다르다 — 동결된 세트를 덮지 않는다. 새 세트는 --out 으로 다른 경로에 쓴다")
     try:   # 만든 때의 커밋과 커밋하지 않은 변경 파일 수(라벨은 코드와 무관하다 — 기록용)
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         dirty = len(subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"],
@@ -733,8 +850,9 @@ def main() -> None:
     manifest = {
         "seed": SEED, "set": out.name, "set_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "generator_sha256": sha(Path(__file__)), "git_head": head, "git_uncommitted_tracked_files": dirty,
-        "stores": {p.relative_to(ROOT).as_posix(): sha(p) for p in (DB, LAW, ENF, LAWDIS)},
+        "stores": stores(),
         "exclude_files": {name: hashlib.sha256(t.encode("utf-8")).hexdigest() for name, t in sorted(exclude.items())},
+        "exclude_pairs": {EXCLUDE_PAIRS.name: sha(EXCLUDE_PAIRS)},
         "strata": {s: {"bug_class": b, "headline": h, "metric": m, "answerable": a, "label_reason": r, "n": PLAN[s]}
                    for s, (b, h, m, a, r) in STRATA.items()},
         "metrics": {
@@ -751,10 +869,7 @@ def main() -> None:
         "run_settings": RUN_SETTINGS,
         "audit": {k: v for k, v in summary.items() if k != "fails"},
     }
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(text, encoding="utf-8")
-    out.with_suffix(".manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(f"\n→ {out} ({len(items)}문항), {out.with_suffix('.manifest.json').name}")
+    write(out, text, manifest)
 
 
 if __name__ == "__main__":

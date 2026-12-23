@@ -1,9 +1,9 @@
 """Orchestrator — 질의를 라우팅·실행·검증하고 ANSWER/ABSTAIN을 결정한다.
 CLARIFY는 상태 모델에만 정의돼 있고 내보내는 코드 경로가 없다.
 
-흐름:  PII 게이트 → route(+라우터 신뢰도 게이트) → 고정 계획(COMPOSITE는 질문 전체로 문서 경로 다음
-       SQL 경로, 하위 질문 분해 없음) → 경로마다 예산(deadline) 확인 → 도구 실행(켜진 실패 사유면 거절)
-       → 근거 게이트 → (generate=True면) 답변 생성.
+흐름:  PII 게이트 → route(+라우터 신뢰도 게이트) → 고정 계획(COMPOSITE는 문서 경로 다음 SQL 경로. 질문을 문서 절
+       하나와 통계 절 하나로 나눌 수 있으면 각 경로에 제 절을 준다 — split_composite, 결과를 합치거나 서로 맞춰 보지는
+       않는다) → 경로마다 예산(deadline) 확인 → 도구 실행(켜진 실패 사유면 거절) → 근거 게이트 → (generate=True면) 답변 생성.
 거절 판정은 모두 답변 생성 전에 끝나고, 생성 뒤에는 거절하지 않는다(supported=false 도 confidence 0.1 인 ANSWER).
 모든 도구 호출은 tracer.step으로 계측된다. AbstainReason 으로 매핑되는 예외는 SQL 도구의 SqlError 뿐이고
 (저장소를 읽지 못한 sqlite 오류도 SqlError 로 바뀐다), 문서·그래프 검색의 예외는 run_query 밖으로 전파된다.
@@ -18,6 +18,9 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
+from functools import lru_cache
+from typing import NamedTuple
 
 from . import llm, router
 from .state import Budget, RunState
@@ -48,88 +51,347 @@ class Agents:
     """도구 3종을 한 번 로드해 재사용. 모델·DB 로드가 비싸므로 프로세스당 1회."""
 
     def __init__(self):
+        if not sql_tool.DB.exists():   # SQL 저장소는 질의마다 연다: 그래프·문서처럼 시작할 때 없거나 읽지 못하면 멈춘다
+            raise FileNotFoundError(f"SQL 저장소 없음: {sql_tool.DB} (RCA_DATA_DIR 폴더에도 structured/kdca.db 가 있어야 한다)")
+        try:
+            sql_tool._domain(sql_tool.DB)
+        except sql_tool.SqlError as e:
+            raise RuntimeError(f"SQL 저장소를 읽지 못한다: {sql_tool.DB} ({e})") from e
         self.docs = docs_tool.DocAgent()
         self.graph = graph_tool.GraphAgent()
 
     # ── NL → QuerySpec (SQL 경로) ────────────────────────────
+    def parse(self, q: str, context: str | None = None) -> "Parsed":
+        """질문에서 질병·연도·지역·집계를 규칙으로 읽는다(LLM 없음). 읽지 못한 조건이 있으면 unresolved 에 적는다 —
+        조건을 버리고 더 넓은 범위(전체 질병·전국·모든 해)의 합계를 답하지 않게 SQL 다리가 범위 밖으로 거절한다.
+        context(복합 질문 전체)를 주면 q(통계 절)에 없는 병·연도·시도를 거기서 채운다."""
+        kiwi = getattr(getattr(self, "docs", None), "kiwi", None) or _kiwi()
+        return parse_question(q, self.graph.aliases, kiwi, context)
+
     def nl_to_queryspec(self, q: str) -> tuple[sql_tool.QuerySpec, int, int]:
-        """질문에서 질병·연도·지역·집계를 규칙으로 뽑아 QuerySpec으로. LLM 은 쓰지 않는다(토큰 0)."""
-        ti = to = 0
-        disease = self._match_disease(q)
-        yrs = [int(y) for y in re.findall(r"(20\d\d)", q)]
-        if "최근 3년" in q:
-            yrs = [sql_tool.YEAR_MAX - 2, sql_tool.YEAR_MAX]   # 데이터 최신연도 기준
-        regions = [_REGION_ALIAS.get(r, r) for r in _REGIONS if r in q]
-        agg = ("by_region" if re.search(r"시도별|지역별", q)
-               else "by_year" if re.search(r"추이|연도별|년도별", q)
-               else "sum")
-        spec = sql_tool.QuerySpec(
-            disease=disease,
-            year_from=min(yrs) if yrs else None,
-            year_to=max(yrs) if yrs else None,
-            regions=regions, agg=agg)
-        return spec, ti, to
-
-    def _match_disease(self, q: str) -> str | None:
-        hits = [d for d in self.graph.diseases if d and d in q]
-        return max(hits, key=len) if hits else None
-
-    # 질의가 '어떤 병'을 지목하는지 알아내는 표층 단서. 이 단서가 있는데 스키마의
-    # 질병명과 하나도 안 맞으면, 질병 필터 없이 전체를 집계하는 대신 범위 밖으로 판정해야 한다.
-    _DISEASE_CUE = re.compile(r"([가-힣A-Za-z0-9]{2,})\s*(감염병|감염증|바이러스|병|열|증)\b")
-    # 급수 표현은 개별 질병이 아니라 분류 축이다(스키마의 grade). 미해결 엔티티가 아니다.
-    _GRADE_CUE = re.compile(r"제\s*[1-4]\s*급")
-
-    def unresolved_entity(self, q: str) -> str | None:
-        """스키마에 없는 질병 엔티티를 지목한 질의면 그 표층 문자열을 반환.
-
-        이것이 없으면 '화성인 감염병 발생 건수' 같은 질의가 disease=None으로 흘러
-        전 질병 합계를 정답인 양 돌려준다(실측 결함). 엔티티 해석 실패는 검색 실패가
-        아니라 스키마 범위 밖이므로 OUT_OF_SCHEMA로 보낸다.
-
-        급수 표현('제2급감염병')은 개별 질병 지목이 아니므로 제외한다.
-        """
-        if self._match_disease(q) or self._GRADE_CUE.search(q):
-            return None
-        m = self._DISEASE_CUE.search(q)
-        return m.group(0).strip() if m else None
+        """parse 의 QuerySpec(토큰 수는 0 — LLM 을 쓰지 않는다)."""
+        return self.parse(q).spec, 0, 0
 
 
-_REGIONS = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종",
-            "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"]
-# 현행 포털 뷰는 17개 시도를 각각 제공한다. '전남광주' 칸은 2025년까지 0(−1 자리표시자 연도 제외)이고 2026년에는
-# 19개 질병에 전남·광주와 별개의 값이 있다. 질의 어휘에 없어서 지역을 지정한 질의는 이 칸을 읽지 않는다
-# ('전남광주'라고 써도 부분 문자열로 광주·전남 두 행을 읽는다). 시도별(by_region) 집계는 sql.NON_SIDO 가 이 칸을
-# 빼고, 지역을 지정하지 않은 합계·연도별 질의는 전국 행을 읽으므로 이 칸의 건수가 들어 있다.
-_REGION_ALIAS: dict[str, str] = {}
+_REGIONS = list(sql_tool.SIDO)   # 시도 17곳(저장소의 지역 이름). 개인정보 게이트와 같은 목록
+# 시도의 다른 표기 → 저장소 이름(닫힌 목록: 정식 명칭, 옛 명칭, 흔한 줄임). '전남광주'는 저장소에 따로 있는 칸이다
+# (2026년부터 19개 질병에 전남·광주와 별개의 값이 있다). 시도별(by_region) 집계는 그 칸이 0이 아닐 때만 행으로 낸다.
+_SIDO_FORMS = {r: r for r in _REGIONS} | {"전남광주": "전남광주"} | {
+    "서울시": "서울", "서울특별시": "서울", "부산시": "부산", "부산광역시": "부산", "대구시": "대구",
+    "대구광역시": "대구", "인천시": "인천", "인천광역시": "인천", "광주시": "광주", "광주광역시": "광주",
+    "대전시": "대전", "대전광역시": "대전", "울산시": "울산", "울산광역시": "울산", "세종시": "세종",
+    "세종특별자치시": "세종", "경기도": "경기", "강원도": "강원", "강원특별자치도": "강원", "충청북도": "충북",
+    "충청남도": "충남", "전라북도": "전북", "전북특별자치도": "전북", "전라남도": "전남", "경상북도": "경북",
+    "경상남도": "경남", "제주도": "제주", "제주특별자치도": "제주"}
+_FORMS_BY_LEN = sorted(_SIDO_FORMS, key=len, reverse=True)
+_MERGED_YEAR = 2026   # 이 해부터 광주·전남 건수의 일부가 '전남광주' 칸에 따로 있다(그 앞 해의 칸은 0 이거나 −1 표식)
+# 시도 이름 바로 뒤에 붙는 조사·말. 여럿이 이어 붙어도 된다('서울에서만', '부산이나', '서울시민')
+_PARTICLES = re.compile(r"(?:에서|에게|에선|에는|에도|에만|엔|에|서|의|은|는|이|가|을|를|과|와|도|만|까지|부터|으로|로|"
+                        r"하고|이랑|랑|이나|나|보다|처럼|지역|내|시민|도민|주민)+")
+_SUB_UNIT = ("시", "군", "구", "읍", "면", "동", "리")   # 시도 아래 행정구역 이름 끝
+_DIRECTION = re.compile(r"(?:동|서|남|북|중|동남|동북|서남|서북)(?:부|쪽|측)|영동|영서")   # '경기 북부' 따위
+_NOT_GYEONGGI = re.compile(r"침체|불황|호황|회복|부양|대회|시합|일정|결과|기간|중계|일으|나빴|좋았|좋지|어려")
+_REGION_GROUP = re.compile(r"수도권|호남|영남|충청권|충청도|경상도|전라도|경상권|전라권|대경권|동남권|서남권|부울경|권역|"
+                           r"(?<![가-힣])(?:충청|경상|전라)(?![북남가-힣])|(?<![가-힣])광역시(?!도)")   # 시도 여럿을 묶은 이름(읽지 않는다)
+_EXCLUDE = re.compile(r"제외|빼고|빼면|뺀|말고|이외|아닌|(?<![가-힣])외(?![가-힣])")   # '서울 제외' — 빼고 셀 수 없다
+# 저장소에는 발생 건수만 있다. 다른 측정값(사망·비율·평균)을 물으면 건수로 답하지 않는다
+_MEASURE = re.compile(r"사망|치명|발생률|유병률|발병률|감염률|이환율|비율|비중|점유율|증가율|감소율|[\d천백만]+\s*명\s*당|"
+                      r"\d*\s*인\s*당|인구\s*수?\s*(?:대비|비례)|평균|중앙값|백분율|퍼센트|%|중증\s*환자|"
+                      r"(?:예방\s*접종|접종|입원|집단\s*발생|검사|격리|완치|재감염)\s*(?:건수|횟수|인원|자\s*수|수(?![가-힣])|률|율)")
+# 저장소에는 모든 환자를 합한 건수만 있다. 일부 집단(유입 경로·성별·연령…)의 건수를 물으면 전체 건수로 답하지 않는다
+_SUBSET = re.compile(r"해외\s*유입|국내\s*(?:발생|감염)|국외\s*(?:유입|감염)|외국인|내국인|남성|여성|남자|여자|어린이|"
+                     r"영유아|유아|아동|신생아|영아|청소년|노인|고령자|고령층|성인|학생|유치원생|군인|장병|임신부|임산부|남녀|"
+                     r"소아(?!마비)|(?<!\d)\d{1,3}\s*세(?!종)|(?<!\d)[1-9]0\s*대")
+# 'X별'·'X 단위'의 X 가운데 저장소가 가진 집계 축(연도 × 시도). 다른 X(연령·월·시군구·보건소…)는 저장소에 없다
+_AXES = {"시도": "by_region", "광역시도": "by_region", "지역": "by_region",
+         "연도": "by_year", "년도": "by_year", "연": "by_year", "년": "by_year", "연간": "by_year"}
+_NOT_AXIS = {"개", "차", "선", "판", "분", "감", "각", "유", "작"}   # 개별·차별·선별·판별·분별·감별·각별·유별·작별
+_BY_YEAR_W = re.compile(r"추이|추세|동향|변화|흐름|매년|매해|해마다|연도\s*마다|년도\s*마다|각\s*연도")
+_BY_REGION_W = re.compile(r"각\s*(?:광역)?(?:시도|지역)|(?:시도|지역)\s*(?:마다|중|별?\s*순위)|어느\s*(?:시도|지역)|"
+                          r"\d+\s*개\s*(?:시도|지역)|(?:가장|제일)\s*(?:많|적)[가-힣\s]{0,12}(?:시도|지역|곳)|"
+                          r"(?:이상|이하|넘는|넘은|초과|미만)[가-힣\s]{0,8}(?:시도|지역)")
+_COMPARE_W = re.compile(r"비교|대비|증감|차이|보다|몇\s*배|더\s*(?:많|적)|중\s*(?:어디|어느)|각각")
+_YEAR = re.compile(r"(?<!\d)((?:19|20)\d\d)(?!\d)(?!명|개|회|번|원|%|건(?!수))")   # 붙여 쓴 '2000명'은 연도가 아니다
+_RECENT = re.compile(r"최근\s*(\d{1,2})\s*(?:개\s*)?년")
+_BASE_YEAR = re.compile(r"(?:19|20)\d\d\s*년?\s*(?:도\s*)?기준")
+_RANGE = re.compile(r"(?:19|20)\d\d\s*년?\s*(?:도\s*)?(?:부터|에서|~|∼|〜|-|–|—)\s*(?:19|20)\d\d|"
+                    r"(?:19|20)\d\d\s*년?\s*(?:과|와|및)\s*(?:19|20)\d\d\s*년?\s*사이")
+_OPEN = re.compile(r"(?:19|20)\d\d\s{0,3}년?\s{0,3}(?:도\s{0,3})?(?:이후|이전|이래|부터|까지|전(?:에|까지|부터)|후(?:에|로|부터)|"
+                   r"~(?!\s{0,3}(?:19|20)\d\d))|이후|이전|이래|현재까지|지금까지")   # 연도가 하나일 때만 본다
+# 4자리 연도로 읽지 못하는 시간 표현: 두 자리 연도('23년), 상대 시점, 반기·분기·월·주차·계절, '최근'만
+_OTHER_TIME = re.compile(r"(?<!\d)\d{1,3}\s*년|재작년|작년|지난\s*해|올해|올\s*한\s*해|금년|전년|내년|상반기|하반기|분기|"
+                         r"(?<!\d)\d{1,2}\s*월|이번\s*달|지난\s*달|\d{1,2}\s*주\s*차|"
+                         r"(?<![가-힣])(?:봄|여름|가을|겨울|환절기|연말|연초)|하절기|동절기|장마철|추석|설날|명절|연휴|방학|년대|"
+                         r"제\s*\d+\s*주|(?<![가-힣])(?:초|말|상순|중순|하순|초반|중반|후반|전반)(?![가-힣])|최근")
+_KIWI = None
+
+
+def _kiwi():
+    global _KIWI
+    if _KIWI is None:
+        from kiwipiepy import Kiwi
+        _KIWI = Kiwi()
+    return _KIWI
+
+
+class Parsed(NamedTuple):
+    spec: sql_tool.QuerySpec
+    unresolved: str | None   # 읽지 못한 조건(있으면 SQL 다리는 OUT_OF_SCHEMA)
+
+
+@lru_cache(maxsize=8192)
+def _sido_go(rest: str) -> tuple[tuple[str, ...], bool] | None:
+    """rest 를 시도 표기 0개 이상 + 조사로 끝까지 읽는다(앞 조각마다 한 번만 계산한다)."""
+    if not rest:
+        return (), False
+    if _PARTICLES.fullmatch(rest):
+        return (), True
+    for form in _FORMS_BY_LEN:
+        if rest.startswith(form) and (r := _sido_go(rest[len(form):])) is not None:
+            return (_SIDO_FORMS[form],) + r[0], r[1]
+    return None
+
+
+def _sido_seq(token: str) -> tuple[tuple[str, ...] | None, bool]:
+    """낱말 하나를 시도 표기 하나 이상과 조사로 읽는다('서울에서만', '대구경북', '서울시민'). 반환 (시도들, 조사가
+    붙었나). 시도 표기로 시작하지 않으면 ((), False), 시도 표기로 시작하지만 끝까지 읽지 못하면 (None, False)
+    ('서울대병원', '경기남부' — 버리지 않고 거절하게). 24자보다 긴 낱말은 읽지 않는다(조사 식의 되짚기를 묶어 둔다)."""
+    if not token.startswith(tuple(_FORMS_BY_LEN)):
+        return (), False
+    return (len(token) <= 24 and _sido_go(token)) or (None, False)
+
+
+def _tokens(text: str) -> list[tuple[str, bool]]:
+    """(낱말, 바로 앞에 목록 구분 기호가 있었나). 공백과 ·ㆍ,/、&+ 에서 자르고 낱말 앞뒤의 문장부호는 뗀다."""
+    out, sep = [], False
+    text = re.sub(r"((?:19|20)\d\d(?:\s{0,3}년(?:도)?)?)(?=[가-힣])", r"\1 ", text)   # '2023년서울'·'2023서울' 의 연도와 시도를 뗀다
+    for piece in re.split(r"(\s+|[·ㆍ,/、&+])", text):
+        if not piece or piece.isspace():
+            continue
+        if len(piece) == 1 and piece in "·ㆍ,/、&+":
+            sep = True
+            continue
+        if (t := re.sub(r"^[^가-힣A-Za-z0-9]+|[^가-힣A-Za-z0-9]+$", "", piece)):
+            out.append((t, sep))
+        sep = False
+    return out
+
+
+def _regions(text: str, aliases: dict, kiwi, names: set) -> tuple[list[str], str | None, str | None]:
+    """(시도 목록, 시도 아래 지명, 시도 표기로 시작하지만 읽지 못한 낱말). 낱말 단위로 읽는다(다른 지명 안의 시도
+    이름은 시도가 아니다: 해운대구 ≠ 대구). 조사·구분 기호 없이 시도 뒤에 붙은 시도는 목록이고('서울 부산'), 지명·방위는
+    시도 아래 지역이다('서울 은평', '경기 북부', 경기도 바로 뒤의 '광주시')."""
+    toks = _tokens(text)
+    regions, place, bad = [], None, None
+    for i, (t, _) in enumerate(toks):
+        rs, particle = _sido_seq(t)
+        if rs is None:
+            bad = bad or t
+            continue
+        nxt = toks[i + 1][0] if i + 1 < len(toks) and not toks[i + 1][1] else ""
+        if rs == ("경기",) and not t.startswith("경기도") and _NOT_GYEONGGI.match(nxt):
+            continue   # 경기 침체·경기 대회·경기를 일으킨: 경기도가 아니다
+        for r in rs:
+            if r not in regions:
+                regions.append(r)
+        if not rs or not nxt:
+            continue
+        if (nrs := _sido_seq(nxt)[0]):
+            if rs[-1] == "경기" and nrs[0] == "광주" and not particle:   # '경기 광주' (조사가 낀 '경기도의 광주시'는 아래)
+                place = place or f"{t} {nxt}"
+        elif (re.match(r"[가-힣]", nxt) and not any(graph_tool.find_diseases(nxt, aliases))
+              and any(x.tag == "NNP" for x in kiwi.tokenize(nxt)[:1])):   # 방위어는 parse_question 이 질문 전체에서 본다
+            place = place or f"{t} {nxt}"
+    for tk in kiwi.tokenize(text):   # 시도가 아닌 고유명사가 행정구역 이름 끝(시·군·구…)이면 시도 아래 지역이다
+        if (tk.tag == "NNP" and tk.form.endswith(_SUB_UNIT) and tk.form not in _SIDO_FORMS
+                and not tk.form.endswith("기구")   # 세계보건기구
+                and not any(tk.form in n or graph_tool.compact(tk.form) in graph_tool.compact(n) for n in names)
+                and not any(graph_tool.find_diseases(tk.form, aliases))):
+            place = place or tk.form
+    return regions, place, bad
+
+
+def _years(text: str) -> tuple[list[int] | None, str | None, str | None]:
+    """([시작, 끝] 또는 None(연도 없음), 읽지 못한 연도 조건, 떨어진 연도들). '최근 N년' = 데이터 최신연도(또는
+    'YYYY년 기준')까지 N년. 한쪽만 열린 기간('2020년 이후', '2023년까지')은 읽지 않는다. 떨어진 연도 여럿('2019년과
+    2023년')은 범위 말(부터·~·사이)이 없으면 셋째 값으로 알린다 — 연도별로 보일 때만 그 사이를 다 보여 답한다."""
+    ys = sorted({int(y) for y in _YEAR.findall(text)})
+    if (m := _RECENT.search(text)):
+        n = int(m.group(1))
+        if n < 1 or (ys and not (len(ys) == 1 and _BASE_YEAR.search(text))):
+            return None, f"읽지 못한 '최근 N년'({m.group(0)})", None
+        end = ys[0] if ys else sql_tool.YEAR_MAX
+        return [end - n + 1, end], None, None
+    if not ys:
+        return None, None, None
+    if len(ys) == 1:
+        if (m := _OPEN.search(text)):
+            return None, f"열린 기간({m.group(0)})", None
+        return [ys[0], ys[0]], None, None
+    gap = not (ys == list(range(ys[0], ys[-1] + 1)) or (len(ys) == 2 and _RANGE.search(text)))
+    return [ys[0], ys[-1]], None, (f"떨어진 연도 여럿({', '.join(map(str, ys))})" if gap else None)
+
+
+def _axes(q: str) -> tuple[set, str | None]:
+    """'X별'·'X 단위'에서 집계 축을 읽는다(가운뎃점·빗금은 뺀다: 시ㆍ도별 = 시/도별 = 시도별). (축 집합, 저장소에 없는
+    단위). '별도로'·'별로', 특별시, 개별·선별 따위와 '전국 단위'(= 전국 합계)는 축이 아니다."""
+    qn = re.sub(r"[·ㆍ/]", "", q)
+    axes, unknown = set(), None
+    for m in re.finditer(r"([가-힣]+)(\s*)(별|단위)", qn):
+        x, spaced, kind = m.groups()
+        if (y := re.sub(r"^(?:각|전국|개)", "", x)) in _AXES:   # 각시도별·전국시도별·17개시도별·각연도별
+            x = y
+        if (a := _AXES.get(x)):
+            axes.add(a)
+        elif not ((kind == "단위" and x == "전국") or x.endswith(("특", "식")) or x in _NOT_AXIS
+                  or (kind == "별" and spaced and qn[m.end():m.end() + 1] in ("도", "로"))):
+            unknown = unknown or m.group(0).strip()
+    return axes, unknown
+
+
+def parse_question(q: str, aliases: dict, kiwi, context: str | None = None) -> Parsed:
+    """질병(별칭 포함, 하나만)·연도·시도·집계를 읽고, 저장소 범위로 읽을 수 없는 조건을 찾는다. context(복합 질문
+    전체)가 있으면 q(통계 절)에 병 이름·연도·시도가 없을 때 context 의 것을 쓴다. 전각 숫자·호환 글자는 NFKC 로 바꾸고,
+    1000자보다 긴 질문은 읽지 않는다(규칙 식들의 되짚기를 묶어 둔다)."""
+    q = unicodedata.normalize("NFKC", q.replace("ㆍ", "·"))   # NFKC 는 ㆍ(U+318D)를 중성 아래아로 바꾼다: 먼저 · 로
+    context = unicodedata.normalize("NFKC", context.replace("ㆍ", "·")) if context else context
+    if len(q) > 1000 or len(context or "") > 1000:
+        return Parsed(sql_tool.QuerySpec(), "질문이 너무 길다(1000자 넘음)")
+    names, ambiguous = graph_tool.find_diseases(q, aliases)
+    ctx_d = ctx_rest = ""   # 질문 전체에서 병·연도를 빌려 오면 그 병·연도에 붙은 조건도 질문 전체에서 본다
+    if context and not names and not ambiguous:
+        names, ambiguous = graph_tool.find_diseases(context, aliases)
+        ctx_d = context
+    disease = next(iter(names)) if len(names) == 1 and not ambiguous else None
+    yrs, year_problem, gap = _years(q)
+    if context and yrs is None and not year_problem and not _RECENT.search(q):
+        yrs, year_problem, gap = _years(context)
+        ctx_rest = _RECENT.sub(" ", _YEAR.sub(" ", context)) if (yrs or year_problem) else ""
+    rest = _RECENT.sub(" ", _YEAR.sub(" ", q))
+    axes, unknown_axis = _axes(q)
+    unknown_axis = unknown_axis or (_axes(ctx_d)[1] if ctx_d else None)
+    qn = re.sub(r"[·ㆍ/]", "", q)   # 시·도 = 시도
+    by_region = "by_region" in axes or bool(_BY_REGION_W.search(qn))
+    regions, place, bad = _regions(q, aliases, kiwi, names)
+    rtext = q
+    # 통계 절이 범위를 스스로 밝혔으면('전국', 시도별·각 시도) 문서 절의 시도를 물려받지 않는다
+    if context and not (regions or place or bad or by_region) and "전국" not in q:
+        regions, place, bad = _regions(context, aliases, kiwi, names)
+        rtext = context
+    if regions and (m := _DIRECTION.search(rtext)) and not place:   # 시도와 함께 든 방위('경기도의 북부 지역')
+        place = m.group(0)
+    if {"경기", "광주"} <= set(regions) and "광주시" in rtext:   # 경기도의 광주시일 수 있다
+        place = place or "경기도 광주시"
+    # 광주·전남: 둘 다 물으면 '전남광주' 칸까지 더한다(그 칸은 2026년 앞에는 0 이거나, 광주·전남과 함께 −1 이다).
+    # 하나만 물으면서 기간이 2026년에 닿으면 그 칸의 몫을 나눌 수 없다
+    split_merged = None
+    if "전남광주" in regions or {"광주", "전남"} <= set(regions):
+        regions = [r for r in regions if r != "전남광주"]
+        regions += [r for r in ("광주", "전남") if r not in regions] + ["전남광주"]
+    elif {"광주", "전남"} & set(regions) and (yrs is None or yrs[1] >= _MERGED_YEAR):
+        split_merged = f"{_MERGED_YEAR}년부터 광주·전남 건수 일부는 전남광주 칸에 함께 있어 나눌 수 없다"
+    by_year = "by_year" in axes or bool(_BY_YEAR_W.search(qn))
+    if not (by_region or by_year) and _COMPARE_W.search(q):   # 비교·대비·증감: 둘 이상인 쪽으로 나눠 보인다
+        by_region = len(set(regions) - {"전남광주"}) > 1
+        by_year = not by_region and bool(yrs) and yrs[1] > yrs[0]
+    agg = "by_region" if by_region else "by_year" if by_year else "sum"
+    if gap and agg != "by_year":   # 떨어진 두 해의 합을 그 사이 해까지 더해 답하지 않는다
+        year_problem = year_problem or gap
+    unresolved = ("병 이름이 모호하다" if ambiguous else f"병 이름 둘 이상({', '.join(sorted(names))})" if len(names) > 1
+                  else "병 이름을 찾지 못했다" if not names
+                  else f"저장소에 없는 집계 단위({unknown_axis})" if unknown_axis
+                  else "집계 축 둘(시도별·연도별)" if {"by_region", "by_year"} <= axes
+                  else f"저장소에 없는 측정값({m.group(0)})" if (m := _MEASURE.search(q) or _MEASURE.search(ctx_d))
+                  else f"저장소에 없는 대상 집단({m.group(0)})" if (m := _SUBSET.search(q) or _SUBSET.search(ctx_d))
+                  else f"시도 아래 지역({place})" if place
+                  else f"시도로 읽지 못한 지명({bad})" if bad
+                  else f"시도 묶음({m.group(0)})" if (m := _REGION_GROUP.search(rtext))
+                  else f"제외 조건({m.group(0)})" if (m := _EXCLUDE.search(rtext))
+                  else year_problem if year_problem
+                  else f"4자리 연도로 읽지 못한 시간 표현({m.group(0)})" if (m := _OTHER_TIME.search(rest) or _OTHER_TIME.search(ctx_rest))
+                  else split_merged)
+    spec = sql_tool.QuerySpec(disease=disease, year_from=yrs[0] if yrs else None, year_to=yrs[1] if yrs else None,
+                              regions=regions, agg=agg)
+    return Parsed(spec, unresolved)
+
+
+_CLAUSE_JOIN = re.compile(r"(하고|하며|주고|이고|이며)\s*,?\s+|,\s+|(?<=[가-힣])(와|과)\s+")
+
+
+def split_composite(q: str) -> tuple[str, str] | None:
+    """COMPOSITE 질문을 (문서 절, 통계 절)로 나눈다. 연결 어미·쉼표·'와/과'에서 끊어, 한쪽에만 문서 키워드가 있고
+    다른 쪽에 통계 키워드가 있을 때. 문서 절이 '설명'으로 끝나면 '설명해줘' 꼴로 둔다. 못 나누면 None(질문 전체를 쓴다).
+    키워드는 규칙 라우터의 것(router._KW)이다."""
+    doc_kw, sql_kw = router._KW["DOCUMENT"], router._KW["SQL"]
+    has = lambda t, kw: any(k in t for k in kw)
+    item = lambda w: bool(_sido_seq(w)[0] or re.match(r"(?:19|20)\d\d", w) or re.search(r"[가-힣]별", w))
+    for m in _CLAUSE_JOIN.finditer(q):
+        before, after = q[:m.start()].split()[-1:], q[m.end():].split()[:1]
+        if before and after and item(before[0]) and item(after[0]):
+            continue   # 목록 안은 자르지 않는다('서울과 부산', '2022년과 2023년', '시도별, 연령별')
+        left, right = q[:m.start()].strip(), q[m.end():].strip()
+        if has(left, doc_kw) and not has(left, sql_kw) and has(right, sql_kw):
+            doc, stat = left, right
+        elif has(left, sql_kw) and not has(left, doc_kw) and has(right, doc_kw) and not has(right, sql_kw):
+            doc, stat = right, left
+        else:
+            continue
+        return (doc + "해줘" if doc.endswith(("설명", "요약", "정리")) else doc), stat
+    return None
+
+
+def safe_terms(agents) -> tuple:
+    """개인정보 패턴 앞에서 가릴 말(병 이름·조문 제목). 그래프가 없는 시험용 agents 면 빈 목록."""
+    return getattr(getattr(agents, "graph", None), "safe_terms", ())
+
+
+def _rows_text(spec: sql_tool.QuerySpec, rows: list[dict]) -> str:
+    """SQL 근거 문장: 무엇을 셌는지와 행마다 '연도 또는 시도: 건수'(이 단계의 행은 no_figure 가 늘 0 이라 뺀다).
+    기간이 부분 집계인 해에 닿으면 그렇다고 적는다."""
+    y0, y1 = spec.year_from or sql_tool.YEAR_MIN, spec.year_to or sql_tool.YEAR_MAX
+    where = "·".join(spec.regions) or ("시도별" if spec.agg == "by_region" else "전국")
+    vals = ", ".join(f"{r.get('year') or r.get('region') or '합계'}: {r['cases']}" for r in rows[:20])
+    note = f" ({sql_tool.PARTIAL_YEAR}년 수치는 {sql_tool.AS_OF}까지의 부분 집계)" if y1 >= sql_tool.PARTIAL_YEAR else ""
+    return f"{spec.disease}, {y0}~{y1}년, {where} — {vals}{note}"
 
 
 def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
     """한 경로 실행. 근거를 st.evidence에 쌓고, 실패 시 abstain 사유를 반환(성공=None)."""
+    # COMPOSITE 는 질문을 문서 절과 통계 절로 나눠 각 다리에 준다(나누지 못하면 두 다리 모두 질문 전체)
+    parts = split_composite(st.question) if st.route_pred == "COMPOSITE" else None
     if leg == "SQL":
-        # 스키마에 없는 질병을 지목한 질의는 전체 집계로 흘려보내지 않는다.
-        if agents.unresolved_entity(st.question):
+        # 읽지 못한 조건(모르는·모호한·둘 이상의 병, 시도 아래 지역, 읽지 못한 시도 낱말, 없는 집계 단위, 건수가 아닌
+        # 측정값, 제외 조건, 떨어진 연도·열린 기간·4자리 연도가 아닌 시간, 나눌 수 없는 광주·전남)이 있으면 그 조건을
+        # 버린 더 넓은 범위의 합계를 답하지 않는다.
+        parsed = agents.parse(parts[1], context=st.question) if parts else agents.parse(st.question)
+        if parsed.unresolved:
             return "OUT_OF_SCHEMA"
         try:
-            spec, ti, to = agents.nl_to_queryspec(st.question)
+            spec = parsed.spec
             with tr.step("query_structured_data", spec.model_dump(exclude_none=True),
                          kind="tool", route_pred=st.route_pred) as rec:
-                out = sql_tool.answer(st.question, spec)
+                out = sql_tool.answer(st.question, spec, safe_terms=safe_terms(agents))
                 rec["output"] = {"row_count": out["row_count"]}
-                rec["tokens_in"], rec["tokens_out"] = ti, to
-            if not out["rows"] or all(not r.get("cases") for r in out["rows"]):
+                rec["tokens_in"], rec["tokens_out"] = 0, 0
+            rows = out["rows"]
+            # 수치 없음 표식(-1)이 든 칸이 하나라도 있으면 답하지 않는다: 그 칸을 빼고 더한 값은 물은 범위의 합이 아니다.
+            # 실제 0건은 '발생 없음'이라는 답이다(값이 없는 것만 근거 부족이다)
+            if not rows or any(r.get("no_figure") for r in rows) or all(r.get("cases") is None for r in rows):
                 return "INSUFFICIENT_EVIDENCE"
             st.evidence.append({"source_type": "sql", "source_id": out["source_id"],
-                                "text": str(out["rows"][:20]), "sql": out["sql"]})
+                                "text": _rows_text(spec, rows), "sql": out["sql"]})
             st.cited.append(out["source_id"])
             return None
         except sql_tool.SqlError as e:
             return EXC_REASON.get(e.reason, "INSUFFICIENT_EVIDENCE")
 
     if leg == "DOCUMENT":
-        with tr.step("retrieve_documents", {"query": st.question, "k": 5},
+        # 문서 절은 그대로 찾는다. 통계 절의 병 이름을 앞에 붙이면 특정 조문을 묻는 절('제70조의3의 내용을 설명해줘')의
+        # 검색이 그 병 이름에 끌려 점수 하한을 못 넘는다(heldout_v1 복합 문항 10개가 그렇게 거절됐다)
+        query = parts[0] if parts else st.question
+        with tr.step("retrieve_documents", {"query": query, "k": 5},
                      kind="tool", route_pred=st.route_pred) as rec:
-            hits = agents.docs.search(st.question, k=5, min_score=_RERANK_MIN)
+            hits = agents.docs.search(query, k=5, min_score=_RERANK_MIN)
             rec["output"] = {"hits": len(hits)}
         if not hits:
             return "INSUFFICIENT_EVIDENCE"
@@ -154,16 +416,19 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
 
 
 def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
-    """근거로 답변 생성 + 자기 신뢰도. LLM 에 닿지 못하거나 형식이 틀린 응답(answer 가 문자열이 아님, confidence 가
-    0~1 의 수가 아님 등)을 받으면 근거를 요약 나열하고, 그 답을 trace(kind='fallback' 줄)와 st.degraded 에 표시한다."""
-    ev = "\n".join(f"[{e['source_type']}] {e.get('article_no','') or e['source_id']}: {e['text'][:300]}"
-                   for e in st.evidence)
+    """근거로 답변 생성 + 자기 신뢰도. LLM 에 닿지 못하거나 형식이 틀린 응답(answer 가 빈 문자열이거나 문자열이 아님,
+    supported 가 true/false(불리언 또는 그 문자열)가 아님, confidence 가 0~1 의 수(불리언·문자열 제외)가 아님 —
+    빠진 것도 틀린 것이다)을 받으면 근거를 나열하고, 그 답을 trace(kind='fallback' 줄)와 st.degraded 에 표시한다.
+    supported=false 면 confidence 는 0.1 이다. 문서 근거는 앞 300자만 넣고, SQL 근거(행이 많아야 20개)와 그래프 근거(조문
+    경로 목록)는 다 넣는다."""
+    ev = "\n".join(f"[{e['source_type']}] {e.get('article_no','') or e['source_id']}: "
+                   f"{e['text'][:300] if e['source_type'] == 'document' else e['text']}" for e in st.evidence)
 
     def fallback(why: str) -> tuple[str, float]:
         with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="fallback") as rec:
             rec["output"] = {"degraded": True, "why": why}
         st.degraded = True
-        return f"근거:\n{ev[:600]}", 0.5
+        return f"근거:\n{ev}", 0.5
 
     if not llm.ping():
         return fallback("LLM 서버에 닿지 않는다")
@@ -181,15 +446,18 @@ def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
             rec["tokens_in"], rec["tokens_out"] = res["tokens_in"], res["tokens_out"]
             rec["model"] = res.get("model")
             j = res["json"]
-            answer, sup = j.get("answer"), j.get("supported", True)
+            answer, sup, c = j.get("answer"), j.get("supported"), j.get("confidence")
             if not isinstance(answer, str) or not answer.strip():
-                raise ValueError(f"answer 가 비었거나 문자열이 아니다: {str(answer)[:60]}")
-            if not isinstance(sup, bool):   # 문자열 'false' 를 참으로 읽지 않는다
-                sup = str(sup).strip().lower() == "true"
-            conf = float(j.get("confidence", 0.5)) if sup else 0.1
-            if not 0.0 <= conf <= 1.0:   # NaN 도 여기서 걸린다
-                raise ValueError(f"confidence 가 0~1 이 아니다: {conf}")
-    except (llm.LLMError, ValueError, TypeError) as e:
+                raise ValueError(f"answer 가 비었거나 문자열이 아니다: {repr(answer)[:60]}")   # repr: 깨진 글자도 trace 에 쓸 수 있게
+            answer.encode("utf-8")   # 홀로 선 서로게이트('\ud800')는 응답·trace 에 실을 수 없다(UnicodeEncodeError → 근거 나열)
+            if isinstance(sup, str) and sup.strip().lower() in ("true", "false"):   # 문자열 'false' 를 참으로 읽지 않는다
+                sup = sup.strip().lower() == "true"
+            if not isinstance(sup, bool):
+                raise ValueError(f"supported 가 true/false 가 아니다: {repr(sup)[:60]}")
+            if isinstance(c, bool) or not isinstance(c, (int, float)) or not 0.0 <= float(c) <= 1.0:   # NaN 도 걸린다
+                raise ValueError(f"confidence 가 0~1 의 수가 아니다: {repr(c)[:60]}")
+            conf = float(c) if sup else 0.1
+    except (llm.LLMError, ValueError, TypeError, ArithmeticError) as e:   # 아주 큰 정수 confidence 는 OverflowError
         return fallback(f"{type(e).__name__}: {e}")
     return answer, conf
 
@@ -228,7 +496,7 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
     #    ABSTAIN 처리되면 사유가 PRIVACY_RESTRICTED 대신 다른 코드로 찍혀 측정이 왜곡된다.
     #    abstention=False 는 실험 통제 조건이며 정책 거절까지 끈다(배포 설정이 아니다).
     try:
-        sql_tool.guard_pii(question)
+        sql_tool.guard_pii(question, safe_terms(agents))
     except sql_tool.SqlError as e:
         if e.reason in on:
             return finish(verdict="ABSTAIN", abstain_reason=e.reason, answer_confidence=0.02)
@@ -292,10 +560,243 @@ ENGINES = ("graph", "loop")
 def get_engine(name: str):
     """평가 러너·데모 서버가 쓸 실행판. 'graph' = LangGraph StateGraph 판(rca.workflow.run_query_graph, 기본),
     'loop' = 이 파일의 run_query(반복문 판, 기준). 둘은 같은 서명이고 같은 결과·trace 를 낸다(rca.workflow 의 자체 검사,
-    docs/IMPLEMENTATION.md §2). 'graph' 는 langgraph 가 설치돼 있어야 한다."""
+    docs/IMPLEMENTATION.md §4). 'graph' 는 langgraph 가 설치돼 있어야 한다."""
     if name == "loop":
         return run_query
     if name != "graph":
         raise ValueError(f"모르는 실행판: {name} (graph 또는 loop)")
     from .workflow import run_query_graph
     return run_query_graph
+
+
+if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저장소·모델 없이(Kiwi 만) 돈다
+    names = {   # 한 줄에 병 이름 하나(평가 세트의 누출 감사가 한 줄의 병 이름 쌍을 '본 쌍'으로 센다)
+        "수두",
+        "홍역",
+        "성홍열",
+        "쯔쯔가무시증",
+        "@엠폭스",
+        "중동호흡기증후군(MERS)",
+        "중증급성호흡기증후군(SARS)",
+        "풍진(선천성)",
+        "풍진(후천성)",
+        "중증열성혈소판감소증후군(SFTS)",
+        "카바페넴내성장내세균목(CRE) 감염증",
+    }
+    aliases, kw = graph_tool.disease_aliases(names), _kiwi()
+    Y = sql_tool.YEAR_MAX
+    C = [  # (질문, 읽지 못한 조건이 있어야 하나, (병, 시작 연도, 끝 연도, 시도, 집계) 또는 None)
+        ("2023년 수두 발생 건수", False, ("수두", 2023, 2023, [], "sum")),
+        ("2023년 서울의 수두 발생 건수", False, ("수두", 2023, 2023, ["서울"], "sum")),
+        ("2023년 부산에서 발생한 수두 건수", False, ("수두", 2023, 2023, ["부산"], "sum")),
+        ("2023년 경기도의 수두 발생 건수", False, ("수두", 2023, 2023, ["경기"], "sum")),
+        ("2023년 강원특별자치도 수두 발생 건수", False, ("수두", 2023, 2023, ["강원"], "sum")),
+        ("2023년 경상북도 수두 발생 건수", False, ("수두", 2023, 2023, ["경북"], "sum")),
+        ("2023년 서울과 부산의 수두 발생 건수", False, ("수두", 2023, 2023, ["서울", "부산"], "sum")),
+        ("2023년 시ㆍ도별 수두 발생 건수", False, ("수두", 2023, 2023, [], "by_region")),
+        ("2023년 수두 발생 건수를 시도 단위로 보여줘", False, ("수두", 2023, 2023, [], "by_region")),
+        ("2021년부터 2023년까지 수두 발생 추이", False, ("수두", 2021, 2023, [], "by_year")),
+        ("최근 3년 성홍열 발생 추이", False, ("성홍열", Y - 2, Y, [], "by_year")),
+        ("최근 5년 성홍열 발생 추이", False, ("성홍열", Y - 4, Y, [], "by_year")),
+        ("2024년 전국 엠폭스 발생 건수", False, ("@엠폭스", 2024, 2024, [], "sum")),
+        ("2016년 메르스 발생 건수", False, ("중동호흡기증후군(MERS)", 2016, 2016, [], "sum")),
+        ("1999년부터 2023년까지 수두 발생 건수", False, ("수두", 1999, 2023, [], "sum")),   # 1999 는 검증이 거절한다
+        ("2023년 COVID-19 발생 건수", True, None), ("2023년 제2급감염병 발생 건수", True, None),
+        ("2023년 수두와 홍역 발생 건수", True, None), ("2016년 풍진 발생 건수", True, None),
+        ("2016년 풍진과 수두 발생 건수", True, None),   # 모호한 이름 + 아는 이름: 아는 병 하나로 답하면 안 된다
+        ("2021년 김포시 쯔쯔가무시증 발생 건수", True, None), ("2023년 부산 기장군 수두 발생 건수", True, None),
+        ("2023년 서울 은평 수두 발생 건수", True, None), ("2023년 서귀포시 수두 발생 건수", True, None),
+        ("2023년 경기 광명시 수두 발생 건수", True, None), ("2023년 해운대구 수두 발생 건수", True, None),
+        ("2023년 수두 발생 건수를 연령별로 보여줘", True, None),
+        ("2023년 수두 월별 발생 건수", True, None), ("작년 수두 발생 건수", True, None),
+        ("'23년 수두 발생 건수", True, None), ("2023년 상반기 수두 발생 건수", True, None),
+        # 시도: 이어 붙은 조사, 구분 기호, 붙여 쓴 시도, 조사 없는 목록 — 읽지 못한 시도 낱말은 버리지 않고 거절한다
+        ("2022년 부산에서도 수두 발생 건수", False, ("수두", 2022, 2022, ["부산"], "sum")),
+        ("2022년 대구엔 홍역이 몇 건 발생했나", False, ("홍역", 2022, 2022, ["대구"], "sum")),
+        ("2022년 대구경북 수두 발생 건수", False, ("수두", 2022, 2022, ["대구", "경북"], "sum")),
+        ("2022년 부산·울산 수두 발생 건수", False, ("수두", 2022, 2022, ["부산", "울산"], "sum")),
+        ("2022년 인천/경기 홍역 발생 건수", False, ("홍역", 2022, 2022, ["인천", "경기"], "sum")),
+        ("2022년 서울 부산 수두 발생 건수", False, ("수두", 2022, 2022, ["서울", "부산"], "sum")),
+        ("2022년 서울, 부산의 홍역 발생 건수", False, ("홍역", 2022, 2022, ["서울", "부산"], "sum")),
+        ("2022년 부산이랑 대구 수두 발생 건수", False, ("수두", 2022, 2022, ["부산", "대구"], "sum")),
+        ("2022년 서울시민 수두 발생 건수", False, ("수두", 2022, 2022, ["서울"], "sum")),
+        ("2022년 부산서 홍역 발생 건수", False, ("홍역", 2022, 2022, ["부산"], "sum")),   # 말투의 '서'(=에서)
+        ("2022년 경기, 광주 수두 발생 건수", False, ("수두", 2022, 2022, ["경기", "광주"], "sum")),
+        ("2022년 경기 광주 수두 발생 건수", True, None), ("2022년 서울대병원 수두 발생 건수", True, None),
+        ("2022년 경기 북부 수두 발생 건수", True, None), ("2022년 강원영서 홍역 발생 건수", True, None),
+        ("2022년 서울 제외 수두 발생 건수", True, None), ("2022년 수도권 수두 발생 건수", True, None),
+        # 광주·전남은 함께 물으면 전남광주 칸까지 더하고, 하나만 물으며 기간이 2026년에 닿으면 거절한다
+        ("2022년 전남광주 수두 발생 건수", False, ("수두", 2022, 2022, ["광주", "전남", "전남광주"], "sum")),
+        ("2022년 광주와 전남의 홍역 발생 건수", False, ("홍역", 2022, 2022, ["광주", "전남", "전남광주"], "sum")),
+        ("2025년 광주 수두 발생 건수", False, ("수두", 2025, 2025, ["광주"], "sum")),
+        ("2026년 전남 수두 발생 건수", True, None), ("광주 수두 발생 건수", True, None),
+        # 병 이름은 원문에서 낱말 경계를 지켜 찾는다
+        ("2022년 원숭이두창 발생 건수", False, ("@엠폭스", 2022, 2022, [], "sum")),
+        ("2022년 sfts 발생 건수", False, ("중증열성혈소판감소증후군(SFTS)", 2022, 2022, [], "sum")),
+        ("2022년 선천성 풍진 발생 건수", False, ("풍진(선천성)", 2022, 2022, [], "sum")),
+        ("2022년 쯔쯔가무시 발생 건수", False, ("쯔쯔가무시증", 2022, 2022, [], "sum")),
+        ("2022년수두 발생 건수", False, ("수두", 2022, 2022, [], "sum")),
+        ("2022년 발생 건수 두 배 늘어난 병", True, None), ("2022년 홍콩사스 발생 건수", True, None),
+        ("2022년 수두와홍역 발생 건수", True, None),
+        ("2022년 홍역 환자 수 두 배로 늘었나", False, ("홍역", 2022, 2022, [], "sum")),   # 짧은 이름은 띄어 쓴 글자를 잇지 않는다
+        ("2022년 수두증 발생 건수", True, None),   # 수두증(다른 병)의 '수두'는 수두가 아니다
+        ("2022년서울 홍역 발생 건수", False, ("홍역", 2022, 2022, ["서울"], "sum")),   # 연도에 붙은 시도
+        ("2022 세종 수두 발생 건수", False, ("수두", 2022, 2022, ["세종"], "sum")),   # '2022 세'는 나이가 아니다
+        ("2022년 수두 20대 발생 건수", True, None), ("2022년 수두 발생 건수 충청도", True, None),
+        # 2차 점검: '년' 없는 연도 뒤의 '건수', '전 지역', 붙은 축 이름, 오른쪽 경계, 시·도 표기, 묶음·제외·방위·시간·측정값
+        ("수두 2022 건수", False, ("수두", 2022, 2022, [], "sum")),
+        ("2022년 전 지역 홍역 발생 건수", False, ("홍역", 2022, 2022, [], "sum")), ("2020년 전에 수두 발생 건수", True, None),
+        ("2022년 각시도별 수두 발생 건수", False, ("수두", 2022, 2022, [], "by_region")),
+        ("2022년 사스코로나바이러스2 감염 발생 건수", True, None), ("2022년 감염병 발생 건수가 수두룩한 시도", True, None),
+        ("2022년 SARS-CoV-2 감염 발생 건수", True, None),
+        ("2022년 각 시·도의 수두 발생 건수", False, ("수두", 2022, 2022, [], "by_region")),
+        ("2022년 수두 발생 건수는 2021년의 몇 배", False, ("수두", 2021, 2022, [], "by_year")),
+        ("2022년 전라도 수두 발생 건수", True, None), ("2022년 서울이 아닌 지역의 수두 발생 건수", True, None),
+        ("2022년 충청 지역 수두 발생 건수", True, None), ("2022년 6대 광역시 수두 발생 건수", True, None),
+        ("2022년 경기도의 북부 지역 수두 발생 건수", True, None), ("2022년 경기도의 광주시 수두 발생 건수", True, None),
+        ("2022년 북부 경기 지역 수두 발생 건수", True, None),
+        ("2022년 서울의 강남 지역 수두 발생 건수", True, None), ("2022년 하절기 수두 발생 건수", True, None),
+        ("2020년대 수두 발생 추이", True, None), ("2022년 제10주 수두 발생 건수", True, None),
+        ("2022년 수두 예방접종 건수", True, None), ("2022년 아동 수두 발생 건수", True, None),
+        ("2022년 경기 침체기 수두 발생 건수", False, ("수두", 2022, 2022, [], "sum")),
+        ("2022년 수두 발생 건수 increase", False, ("수두", 2022, 2022, [], "sum")),
+        ("２０２２년 서울 수두 발생 건수", False, ("수두", 2022, 2022, ["서울"], "sum")),
+        ("2022년 광역시도별 수두 발생 건수", False, ("수두", 2022, 2022, [], "by_region")),
+        # 집계: 축은 정확히 맞는 말만, 축 둘은 거절, 매년·각 시도·비교 같은 말도 읽는다
+        ("2022년 수두 발생 건수를 별도로 알려줘", False, ("수두", 2022, 2022, [], "sum")),
+        ("2022년 전국 단위 수두 발생 건수", False, ("수두", 2022, 2022, [], "sum")),
+        ("2022년 시/도별 수두 발생 건수", False, ("수두", 2022, 2022, [], "by_region")),
+        ("2022년 학년별 수두 발생 건수", True, None), ("2020년부터 2022년까지 시도별 연도별 수두 발생 건수", True, None),
+        ("2019년부터 2022년까지 매년 수두 발생 건수", False, ("수두", 2019, 2022, [], "by_year")),
+        ("2022년 각 시도의 수두 발생 건수", False, ("수두", 2022, 2022, [], "by_region")),
+        ("2022년 수두가 가장 많이 발생한 시도", False, ("수두", 2022, 2022, [], "by_region")),
+        ("2021년 대비 2022년 수두 발생 증감", False, ("수두", 2021, 2022, [], "by_year")),
+        ("2022년 서울과 부산의 수두 발생 비교", False, ("수두", 2022, 2022, ["서울", "부산"], "by_region")),
+        # 연도: 떨어진 연도·열린 기간은 거절, 'YYYY년 기준 최근 N년', 계절·주차는 시간 표현
+        ("2019년과 2022년 수두 발생 건수", True, None),
+        ("2021년, 2022년 수두 발생 건수", False, ("수두", 2021, 2022, [], "sum")),
+        ("2019년과 2022년 사이 수두 발생 건수", False, ("수두", 2019, 2022, [], "sum")),
+        ("2020년 이후 수두 발생 건수", True, None), ("2022년까지 수두 누적 발생 건수", True, None),
+        ("2020년 기준 최근 3년 수두 발생 추이", False, ("수두", 2018, 2020, [], "by_year")),
+        ("최근 3개년 수두 발생 추이", False, ("수두", Y - 2, Y, [], "by_year")),
+        ("2023년 최근 3년 수두 발생 추이", True, None),   # '기준' 없이 연도와 '최근 N년'이 함께: 어느 쪽인지 모른다
+        ("2022년 여름철 수두 발생 건수", True, None), ("2022년 3주차 수두 발생 건수", True, None),
+        ("2022년 전국 수두 발생 건수", False, ("수두", 2022, 2022, [], "sum")),
+        # 저장소에 없는 측정값(비율·사망·평균)은 건수로 답하지 않는다
+        ("2022년 수두 발생률", True, None), ("2015년 메르스 사망자 수", True, None),
+        ("2022년 인구 10만 명당 수두 발생 건수", True, None), ("2022년 인구 1인당 수두 발생 건수", True, None),
+        ("2022년 인구 1000명당 수두 발생 건수", True, None), ("인구수 대비 수두 발생 건수", True, None),
+        # 일부 집단의 건수는 저장소에 없다. '2000명'은 연도가 아니다. 떨어진 연도는 연도별로 보일 때만 그 사이를 다 보인다
+        ("2022년 남성 수두 발생 건수", True, None), ("2022년 해외 유입 홍역 발생 건수", True, None),
+        ("2022년 70세 이상 수두 발생 건수", True, None),
+        ("2022년 국내 수두 발생 건수", False, ("수두", 2022, 2022, [], "sum")),
+        ("2022년 수두 발생 건수가 2000명 넘는 시도", False, ("수두", 2022, 2022, [], "by_region")),
+        ("2019년과 2022년 수두 발생 건수 비교", False, ("수두", 2019, 2022, [], "by_year")),
+        ("최근 0년 수두 발생 건수", True, None),
+    ]
+    for q, want_u, want in C:
+        p = parse_question(q, aliases, kw)
+        got = (p.spec.disease, p.spec.year_from, p.spec.year_to, p.spec.regions, p.spec.agg)
+        assert bool(p.unresolved) == want_u and (want is None or got == want), (q, got, p.unresolved)
+    assert _sido_seq("서울" * 30) == (None, False) and _sido_seq("전남광주" * 6 + "X") == (None, False)
+    # 복합 질문: 통계 절에 병·연도·시도가 없으면 질문 전체에서 채운다
+    p = parse_question("최근 3년 발생 추이를 함께 보여줘", aliases, kw, "수두의 신고 기준을 설명하고 최근 3년 발생 추이를 함께 보여줘")
+    assert (p.spec.disease, p.spec.agg, p.unresolved) == ("수두", "by_year", None), p
+    p = parse_question("2022년 발생 건수도 알려줘", aliases, kw, "서울시 수두 신고 기준과 2022년 발생 건수도 알려줘")
+    assert (p.spec.disease, p.spec.regions, p.unresolved) == ("수두", ["서울"], None), p
+    p = parse_question("2022년 전국 발생 건수도 알려줘", aliases, kw, "서울 수두 신고 기준과 2022년 전국 발생 건수도 알려줘")
+    assert (p.spec.disease, p.spec.regions, p.unresolved) == ("수두", [], None), p   # '전국'은 문서 절의 시도를 물려받지 않는다
+    p = parse_question("2022년 시도별 발생 건수도 알려줘", aliases, kw, "서울시의 수두 신고 기준을 설명하고 2022년 시도별 발생 건수도 알려줘")
+    assert (p.spec.regions, p.spec.agg, p.unresolved) == ([], "by_region", None), p   # 시도별도 물려받지 않는다
+    assert parse_question("2022년 수두 발생 건수 " + "가" * 1000, aliases, kw).unresolved   # 너무 긴 질문은 읽지 않는다
+    assert parse_question("2022년 발생 건수도 알려줘", aliases, kw, "강남구 수두 신고 기준과 2022년 발생 건수도 알려줘").unresolved
+    assert split_composite("수두의 신고 기준을 설명하고 2023년 발생 건수도 알려줘") == \
+        ("수두의 신고 기준을 설명해줘", "2023년 발생 건수도 알려줘")
+    assert split_composite("2023년 수두 발생 건수를 알려주고 수두의 신고 기준도 설명해줘") == \
+        ("수두의 신고 기준도 설명해줘", "2023년 수두 발생 건수를 알려")
+    assert split_composite("2023년 수두 발생 건수") is None
+    assert split_composite("2022년 수두 발생 건수를 서울과 부산으로 나눠 보여주고 신고 기준도 설명해줘")[1] == \
+        "2022년 수두 발생 건수를 서울과 부산으로 나눠 보여", "시도 목록 한가운데서 잘랐다"
+    p = parse_question("2022년 몇 명이었는지 알려줘", aliases, kw, "수두 사망자의 감염병 급을 설명하고 2022년 몇 명이었는지 알려줘")
+    assert p.unresolved, "질문 전체의 측정값(사망)을 버리고 빌려 온 병의 건수로 답했다"
+    p = parse_question("발생 건수도 알려줘", aliases, kw, "2022년 상반기 수두 신고 기준을 설명하고 발생 건수도 알려줘")
+    assert p.unresolved, "빌려 온 연도에 붙은 시간 표현(상반기)을 버렸다"
+
+    # SQL 다리의 근거 판정: 수치 없음 표식(-1)이 든 칸이 있으면 근거 부족, 실제 0건은 답. 근거 문장은 '무엇: 값'
+    import json
+    import math
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+
+    class _Agents:
+        graph = type("G", (), {"aliases": aliases, "safe_terms": ()})()
+        parse = Agents.parse
+
+    for rows, want in (([{"cases": 0, "no_figure": 0}], None), ([{"cases": 5, "no_figure": 1}], "INSUFFICIENT_EVIDENCE"),
+                       ([{"cases": None, "no_figure": 1}], "INSUFFICIENT_EVIDENCE"), ([], "INSUFFICIENT_EVIDENCE"),
+                       ([{"cases": 12, "no_figure": 0}], None)):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(sql_tool, "answer", lambda q, spec, **kw: {
+                "rows": rows, "row_count": len(rows), "source_id": "t", "sql": "", "params": []}):
+            st = RunState(run_id="t", qid="q", question="2023년 수두 발생 건수", system="proposed")
+            tr = Tracer(Path(d) / "t.jsonl")
+            with tr.query("q"):
+                got = _leg(st, tr, _Agents(), "SQL")
+            assert got == want, (rows, got)
+            assert want or st.evidence[0]["text"] == f"수두, 2023~2023년, 전국 — 합계: {rows[0]['cases']}", st.evidence
+    assert _rows_text(sql_tool.QuerySpec(disease="수두", year_from=2025, year_to=2026, agg="by_year"),
+                      [{"year": 2025, "cases": 5, "no_figure": 0}, {"year": 2026, "cases": 3, "no_figure": 0}]) == \
+        f"수두, 2025~2026년, 전국 — 2025: 5, 2026: 3 (2026년 수치는 {sql_tool.AS_OF}까지의 부분 집계)"
+
+    # 복합 질문의 문서 다리는 문서 절을 그대로 찾는다(통계 절의 병 이름을 붙이지 않는다)
+    seen = []
+    _Agents.docs = type("D", (), {"search": lambda self, query, **kw: seen.append(query) or []})()
+    with tempfile.TemporaryDirectory() as d:
+        st = RunState(run_id="t", qid="q", question="2022년 수두 발생 건수와 신고 기준을 알려줘", system="proposed")
+        st.route_pred = "COMPOSITE"
+        tr = Tracer(Path(d) / "t.jsonl")
+        with tr.query("q"):
+            assert _leg(st, tr, _Agents(), "DOCUMENT") == "INSUFFICIENT_EVIDENCE"
+    assert seen == ["신고 기준을 알려줘"], seen
+    with mock.patch.object(sql_tool, "DB", Path(tempfile.gettempdir()) / "rca_no_such_dir" / "kdca.db"):
+        try:   # SQL 저장소가 없으면 모델을 올리기 전에 멈춘다(질의마다 SQL_EXECUTION_FAILURE 로 거절하지 않게)
+            Agents(); assert False, "SQL 저장소가 없는데 시작했다"
+        except FileNotFoundError:
+            pass
+    with tempfile.TemporaryDirectory() as d:
+        empty = Path(d) / "kdca.db"
+        empty.write_bytes(b"")
+        with mock.patch.object(sql_tool, "DB", empty):
+            try:   # 빈 파일·표 없는 파일도 시작할 때 멈춘다
+                Agents(); assert False, "읽지 못하는 SQL 저장소로 시작했다"
+            except RuntimeError:
+                pass
+
+    # 답변 생성: 형식이 틀린 응답(빠진 키, 불리언·문자열 confidence, 아주 큰 정수, NaN)은 근거 나열로 대신한다
+    replies = [({"answer": "a", "supported": True, "confidence": 0.9}, ("a", 0.9, False)),
+               ({"answer": "a", "supported": "false", "confidence": 0.9}, ("a", 0.1, False)),
+               ({"answer": "a"}, None), ({"answer": "a", "supported": True}, None),
+               ({"answer": "a", "confidence": 0.9}, None), ({"answer": "a", "supported": True, "confidence": True}, None),
+               ({"answer": "a", "supported": True, "confidence": "0.9"}, None),
+               ({"answer": "a", "supported": True, "confidence": 10 ** 400}, None),
+               ({"answer": "a", "supported": True, "confidence": math.nan}, None),
+               ({"answer": "a", "supported": False, "confidence": "x"}, None), ({"answer": "", "supported": True,
+                                                                                  "confidence": 0.5}, None),
+               ({"answer": "\ud800", "supported": True, "confidence": 0.9}, None),
+               ({"answer": "a", "supported": "\ud800", "confidence": 0.9}, None)]
+    for reply, want in replies:
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(llm, "ping", lambda timeout=5: True), \
+                mock.patch.object(llm, "chat_json", lambda m, **kw: {"json": reply, "tokens_in": 1, "tokens_out": 1}):
+            st = RunState(run_id="t", qid="q", question="q", system="proposed")
+            st.evidence.append({"source_type": "sql", "source_id": "t", "text": "x" * 400})
+            st.evidence.append({"source_type": "graph", "source_id": "g", "text": "y" * 400})
+            st.evidence.append({"source_type": "document", "source_id": "d", "text": "z" * 400})
+            tr = Tracer(Path(d) / "t.jsonl")
+            with tr.query("q"):
+                a, c = _generate(st, tr)
+            got = (a, c, st.degraded)
+            assert got == want if want else (st.degraded and a == "근거:\n[sql] t: " + "x" * 400 + "\n[graph] g: " + "y" * 400
+                                             + "\n[document] d: " + "z" * 300), (reply, got)
+            steps = [json.loads(x) for x in tr.path.read_text(encoding="utf-8").split("\n") if x]   # LLM 줄이 남는다
+            assert any(x["tool"] == "generate_answer" and x.get("kind") == "llm" for x in steps), (reply, steps)
+    print(f"orchestrator.py self-check OK — 파서 탐침 {len(C)}개, 복합 질문 11개, SQL 근거 7개, 답변 형식 {len(replies)}개")

@@ -43,7 +43,11 @@ _KW = {
 }
 
 
+_BASE_YEAR = re.compile(r"(?:19|20)\d\d\s{0,3}년?\s{0,3}(?:도\s{0,3})?기준")   # 'YYYY년 기준'(그해 현재)의 '기준'은 문서를 묻지 않는다
+
+
 def rule_route(q: str) -> tuple[str, float]:
+    q = _BASE_YEAR.sub(" ", q)
     score = {r: sum(k in q for k in ks) for r, ks in _KW.items()}
     hit = {r: s for r, s in score.items() if s > 0}
     if not hit:
@@ -62,9 +66,12 @@ def llm_route(q: str) -> tuple[str, float, int, int, str | None]:
     res = llm.chat_json(msgs, max_tokens=384)
     j = res["json"]
     route = j.get("route", "ABSTAIN")
-    if route not in ROUTES:
+    if route not in ROUTES:   # 없거나 모르는 경로는 ABSTAIN(거절 쪽으로 간다, docs/TECHNICAL_OVERVIEW.md)
         route = "ABSTAIN"
-    conf = float(j.get("conf", 0.5))   # 숫자가 아니면 ValueError·TypeError — route() 가 규칙으로 폴백한다
+    conf = j.get("conf")
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)):   # 없음·문자열("0.9" 도)·참거짓
+        raise ValueError(f"conf 가 수가 아니다: {conf!r}")
+    conf = float(conf)   # 너무 큰 정수는 OverflowError — route() 가 둘 다 잡아 규칙으로 폴백한다
     if not math.isfinite(conf):
         raise ValueError(f"conf 가 유한한 수가 아니다: {conf}")
     return route, max(0.0, min(1.0, conf)), res["tokens_in"], res["tokens_out"], res.get("model")
@@ -72,12 +79,13 @@ def llm_route(q: str) -> tuple[str, float, int, int, str | None]:
 
 def route(q: str, use_llm: bool = True) -> dict:
     """반환 {route, conf, via, tokens_in, tokens_out}(via='llm' 이면 model 도). LLM 이 실패하거나 형식이 틀린 응답을
-    내면(conf 가 숫자가 아님 등) 규칙 폴백."""
+    내면(conf 가 없거나 수가 아니거나 유한하지 않거나 float 범위를 넘음 등) 규칙 폴백. route 가 없거나 모르는 값이면
+    폴백하지 않고 ABSTAIN 이다."""
     if use_llm and llm.ping():
         try:
             r, c, ti, to, model = llm_route(q)
             return {"route": r, "conf": c, "via": "llm", "tokens_in": ti, "tokens_out": to, "model": model}
-        except (llm.LLMError, ValueError, TypeError):
+        except (llm.LLMError, ValueError, TypeError, ArithmeticError):
             pass  # 폴백
     r, c = rule_route(q)
     return {"route": r, "conf": c, "via": "rules", "tokens_in": 0, "tokens_out": 0}
@@ -94,6 +102,23 @@ if __name__ == "__main__":
     for q, exp in cases.items():
         r, c = rule_route(q)
         print(f"[rule] {r:9s}({c:.2f}) exp {exp}  | {q}")
+    assert rule_route("2020년 기준 최근 3년 수두 발생 추이")[0] == "SQL", "연도 뒤의 '기준'을 문서 키워드로 셌다"
+    assert rule_route("수두의 신고 기준을 설명하고 2023년 발생 건수")[0] == "COMPOSITE"
+    # 형식이 틀린 LLM 응답(가짜 chat_json): conf 가 없거나 수가 아니거나 너무 크면 규칙 폴백, 경로가 없거나 모르면 ABSTAIN
+    from unittest import mock
+
+    def ask(j: dict) -> tuple:
+        with mock.patch.object(llm, "ping", lambda timeout=5: True), \
+                mock.patch.object(llm, "chat_json", lambda *a, **k: {"json": j, "tokens_in": 1, "tokens_out": 1,
+                                                                    "model": "m"}):
+            r = route("2023년 시도별 수두 발생 건수")
+        return r["via"], r["route"]
+    for j in ({"route": "SQL"}, {"route": "SQL", "conf": None}, {"route": "SQL", "conf": True},
+              {"route": "SQL", "conf": "0.9"}, {"route": "SQL", "conf": 10 ** 400}, {"route": "SQL", "conf": float("nan")}):
+        assert ask(j) == ("rules", "SQL"), j
+    for j, want in (({"route": "SQL", "conf": 1}, "SQL"), ({"route": "sql", "conf": 0.9}, "ABSTAIN"),
+                    ({"conf": 0.9}, "ABSTAIN")):
+        assert ask(j) == ("llm", want), j
     if llm.ping():
         print("--- LLM 라우터 ---")
         for q, exp in cases.items():

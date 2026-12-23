@@ -33,6 +33,7 @@ import argparse
 import itertools
 import json
 import math
+import os
 import sys
 import time
 from collections import defaultdict
@@ -40,7 +41,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
-from rca.trace import Tracer, done_qids, out_dir, read_traces  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, read_traces, run_tags  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
@@ -127,7 +128,7 @@ def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents, run
                            abstain_on=abstain_on, use_llm=False, generate=False)
             summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                         abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                        route_conf=st.route_conf, cited=st.cited, engine=engine)
+                        route_conf=st.route_conf, cited=st.cited, engine=engine, data=os.environ.get("RCA_DATA_DIR", "data"))
     print(f"  {name:14s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold_rows) - len(todo)}문항 "
           f"{time.perf_counter() - t0:.0f}s")
     return len(todo)
@@ -168,6 +169,9 @@ def main() -> None:
     gold_rows = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()]
     qids = {g["qid"] for g in gold_rows}
     RUNS = out_dir(args.out, qids, make=not args.dry, root=ROOT)   # 모델을 올리기 전에 거부한다. --dry 는 폴더를 만들지 않는다
+    # 실행판·저장소가 다른 trace 에는 이어 쓰지 않는다 — 이어 쓸 조건이 있을 때만 본다(다 끝난 폴더, 예를 들어 커밋된
+    # trace 의 사본은 계산만 하므로 그 칸이 없어도 된다)
+    tags_ok = lambda: out_dir(args.out, qids, make=False, root=ROOT, tags=run_tags(args.engine))
     OUT = RUNS / f"shapley{SUFFIX}.json"
 
     # 파일이 있다고 조건이 끝난 게 아니다. 중단된 실행이 48/60 짜리 파일을 남기면
@@ -188,6 +192,7 @@ def main() -> None:
         print(f"샤드 {i}/{k}: {len(mine)}개 — {[n for _, n in mine]}", flush=True)
         new = 0
         if mine:
+            tags_ok()
             run_query = get_engine(args.engine)
             agents = Agents()
             for s, n in mine:
@@ -197,6 +202,7 @@ def main() -> None:
 
     new = 0
     if todo:
+        tags_ok()
         run_query = get_engine(args.engine)
         agents = Agents()
         for s, n in todo:

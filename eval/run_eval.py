@@ -9,7 +9,7 @@ LLM 호출은 없다(use_llm=False, generate=False): 라우터는 규칙, 답변
 trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/runs 와 그 안의 폴더는 읽기 전용이라 거부한다(rca.trace.out_dir;
 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2).
 SQL·문서·그래프 검색은 실제로 돈다. 같은 --out 폴더에서는 문항 단위로 이어서 돈다: 끝난 문항(verdict 가 있는 `_run` 줄)은
-건너뛴다.
+건너뛴다. 그 줄의 실행판(--engine)·저장소(RCA_DATA_DIR)가 지금과 다르면 폴더를 거부한다(rca.trace.out_dir).
 eval/shapley.py 는 같은 60문항이라 같은 --out 을 함께 쓴다(그 폴더의 proposed·loo_* trace 를 재사용한다). 문항 세트가 다른 러너의 trace 가
 든 폴더는 거부한다(rca.trace.out_dir).
 예외·Ctrl-C 로 끝난 문항(verdict 없는 `_run` 줄), 강제로 죽은 문항(도구 줄만), `_run` 줄이 쓰다 잘린 문항은 끝나지 않은
@@ -23,13 +23,14 @@ eval/shapley.py 는 같은 60문항이라 같은 --out 을 함께 쓴다(그 폴
 
 from __future__ import annotations
 
+import os
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from rca.orchestrator import Agents, get_engine  # noqa: E402
-from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, run_tags, shell_arg  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
@@ -69,7 +70,7 @@ def main() -> None:
     if not conds:
         sys.exit(f"조건 없음: {args.only} (있는 조건: {', '.join(c['name'] for c in CONDITIONS)})")
     gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()]
-    runs = out_dir(args.out, {g["qid"] for g in gold}, root=ROOT)   # 모델을 올리기 전에 거부한다
+    runs = out_dir(args.out, {g["qid"] for g in gold}, root=ROOT, tags=run_tags(args.engine))   # 모델을 올리기 전에 거부한다
     run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다(graph 는 langgraph 가 필요하다)
     agents = Agents()   # 모델·DB 1회 로드
     print(f"문항 {len(gold)} × 조건 {len(conds)}")
@@ -93,7 +94,7 @@ def main() -> None:
                                use_llm=False, generate=False)
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                            route_conf=st.route_conf, cited=st.cited, engine=args.engine)
+                            route_conf=st.route_conf, cited=st.cited, engine=args.engine, data=os.environ.get("RCA_DATA_DIR", "data"))
         total += n
         print(f"  {cfg['name']:11s} 새로 {n}문항, 이미 있어 건너뜀 {len(gold) - n}문항 "
               f"{time.perf_counter()-t0:.0f}s → {out}")

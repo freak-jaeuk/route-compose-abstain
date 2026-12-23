@@ -10,12 +10,12 @@ trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/runs_confirmation 과
 용례:  PYTHONPATH=src python eval/run_confirmation.py --out eval/out/<이름>
        python eval/analyze_confirmation.py eval/out/<이름>
 """
-import argparse, json, sys, time
+import argparse, json, os, sys, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
-from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, run_tags, shell_arg  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", required=True, metavar="DIR",
@@ -28,7 +28,7 @@ if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트�
     sys.stdout.reconfigure(errors="backslashreplace")
 QA = ROOT / "eval/qa/confirmation.jsonl"
 rows = [json.loads(l) for l in open(QA, encoding="utf-8")]
-RUNS = out_dir(args.out, {g["qid"] for g in rows}, root=ROOT)   # 모델을 올리기 전에 거부한다
+RUNS = out_dir(args.out, {g["qid"] for g in rows}, root=ROOT, tags=run_tags(args.engine))   # 모델을 올리기 전에 거부한다
 run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다
 agents = Agents()
 total = 0
@@ -46,7 +46,7 @@ for name, on in [("proposed", frozenset(ALL_TRIGGERS)), ("no_abstain", frozenset
                            abstain_on=on, use_llm=False, generate=False)
             summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                         abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                        route_conf=st.route_conf, cited=st.cited, engine=args.engine)
+                        route_conf=st.route_conf, cited=st.cited, engine=args.engine, data=os.environ.get("RCA_DATA_DIR", "data"))
     total += len(todo)
     print(f"  {name}: 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(rows) - len(todo)}문항 {time.perf_counter()-t0:.0f}s")
 print(f"새로 실행한 문항 {total} → {RUNS}")

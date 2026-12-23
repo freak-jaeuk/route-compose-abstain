@@ -23,22 +23,23 @@ The domain is **infectious disease**: KDCA incidence statistics (SQL) + 감염�
 User query
   │
   ▼
-PII screen          Person-identifying query patterns (regex) → ABSTAIN(PRIVACY_RESTRICTED)
+PII screen          Person-identifying query patterns (regex, after Unicode normalization and masking disease
+                    names, article titles, province names and the Act's patient terms) → ABSTAIN(PRIVACY_RESTRICTED)
   │
   ▼
 Router (5-way)      SQL │ DOCUMENT │ GRAPH │ COMPOSITE │ ABSTAIN  + confidence
   │                 Rules in the evaluation; LLM few-shot with a rule fallback in the demo server.
   │                 Route ABSTAIN or confidence < 0.5 → ABSTAIN(LOW_ROUTER_CONFIDENCE)
   ▼
-Fixed plan          One leg per route. COMPOSITE = the document leg, then the SQL leg, both on the whole question
+Fixed plan          One leg per route. COMPOSITE = the document leg on the document clause, then the SQL leg on the
+                    statistics clause (the question split at its first clause boundary; unsplit: the whole question)
   │
   ▼
 Tools               query_structured_data │ retrieve_documents │ query_knowledge_graph
   │                 (each call writes 1 trace JSONL line when it ends, also on exceptions)
-  │                 Before each leg: 180-second deadline check. A leg that finds nothing, a SQL question that names
-  │                 no known disease and no grade (제1급–제4급) but has a word ending in a disease suffix (감염병·
-  │                 감염증·바이러스·병·열·증), or a SQL tool error (SqlError) → ABSTAIN(its reason code). Other unknown
-  │                 names are dropped (IMPLEMENTATION.md §7). Other exceptions propagate
+  │                 Before each leg: 180-second deadline check. A leg that finds nothing, a SQL question with a
+  │                 condition the parser cannot read (see §4), a SQL result with a no-count cell (-1), or a SQL
+  │                 tool error (SqlError) → ABSTAIN(its reason code). Document and graph tool exceptions propagate
   ▼
 Evidence gate       No evidence collected → ABSTAIN(INSUFFICIENT_EVIDENCE)
   │
@@ -50,7 +51,7 @@ Each gate acts only when it is enabled. With a gate off, the query goes on: a ro
 
 The response of the demo API carries the question, route and route confidence, verdict, whether the answer is only the evidence list because the LLM was unreachable or gave a malformed reply (`degraded`), answer, abstain reason, confidence, cited source IDs, the evidence list, the elapsed time, and a disclaimer.
 
-**Planned, not built:** a separate Query Analyzer stage; decomposing COMPOSITE queries into sub-queries; a Verifier with a cross-source conflict check; the `CLARIFY` verdict; tool retries and fallback paths; a cost summary in the response.
+**Planned, not built:** a separate Query Analyzer stage; decomposing COMPOSITE queries beyond one document and one statistics clause; a Verifier with a cross-source conflict check; the `CLARIFY` verdict; tool retries and fallback paths; a cost summary in the response.
 
 The 5 core design principles, as built:
 
@@ -114,8 +115,22 @@ Natural language query
   → Validate it against the whitelists
   → Generate parameter-bound SQL (SELECT only)
   → Read-only execution
-  → No rows, or every count zero → treated as missing evidence
+  → No rows, a row with the portal's -1 marker, or no count at all → treated as missing evidence
+    (a true count of 0 is an answer)
 ```
+
+The parser stops the SQL leg with `OUT_OF_SCHEMA` instead of dropping a condition and summing a wider range when the
+question names no disease, two, or a spelling that fits two store names (풍진, 매독), sits inside another word
+(텍사스, 수두룩, SARS-CoV-2) or names another condition with 증 added (수두증); asks for a breakdown the store lacks (연령별, 월별, 시군구별, …) or two breakdowns at once (시도별 연도별);
+asks for a measure the store lacks (rates, deaths, averages, shares, per-person or per-100,000 figures, vaccination,
+admission, test or isolation counts) or for a group of people it does not separate (해외유입, 남성, 어린이, 아동, 65세 이상,
+20대, …); names a place below the provinces (a proper noun ending in
+시·군·구·읍·면·동·리, a proper noun after a province with or without a particle, a direction word such as 북부 with a
+province, 경기도 광주시), a word that starts with a province name but cannot be read (서울대병원, 경기남부), a group of
+provinces (수도권, 호남, 충청도, 전라도, 광역시, …) or a province to leave out (서울 제외, 서울이 아닌); combines years it cannot sum (two non-adjacent years without 부터·~·사이, unless the answer is by
+year), an open range (2020년 이후, 2023년까지, 2020년 전에, 2020년~현재) or a time expression that is not a 4-digit year or
+'최근 N년' (작년, '23년, 상반기, 3월, 여름철, 하절기, 연휴, 3주차, 2020년대); or names 광주 or 전남 alone over a range that reaches 2026 (from 2026 part of their cases
+sit in a separate 전남광주 cell). 광주 and 전남 asked together, or 전남광주, sum all three cells.
 
 Security controls:
 
@@ -124,14 +139,14 @@ Security controls:
 | Read-only | SQLite `file:db?mode=ro` |
 | SELECT only | The QuerySpec→SQL generator emits SELECT only. There is no free-form SQL execution path |
 | Multi-statement blocking | Rejected if the generated SQL contains a semicolon |
-| Whitelist | QuerySpec values outside the schema (disease, grade, region, year; more than 20 regions) get `OUT_OF_SCHEMA`; tables and columns are fixed in the generator. The rule parser fills a QuerySpec only with disease names from the graph (68; four of them, 매독(1기)·매독(2기)·매독(3기)·매독(잠복), are not in the store and fail this check), the 17 province names, years and one of three aggregations, and never sets a grade; other names in the question are dropped before this check (IMPLEMENTATION.md §7) |
+| Whitelist | QuerySpec values outside the schema (disease, grade, region, year; more than 20 regions) get `OUT_OF_SCHEMA`; tables and columns are fixed in the generator. The rule parser fills a QuerySpec with one disease name from the graph (68; four of them, 매독(1기)·매독(2기)·매독(3기)·매독(잠복), are not in the store and fail this check) or a spelling derived from one (the name without its bracket, its trailing 감염증, or a trailing 증·병; the bracketed abbreviation; a bracketed qualifier put first, as in 선천성 풍진; 메르스·사스·원숭이두창·MPOX), matched in the question's own text, so a name built across two words ('건수 두 배') does not count, province names read as whole words (with their formal and former names, any chain of particles, and joined or listed provinces such as 대구경북, 부산·울산, 서울 부산), 4-digit years, a range or '최근 N년' (optionally 'YYYY년 기준'), and one of three aggregations (by province for 시도별, 각 시도, 어느 시도, 가장 많이 발생한 시도; by year for 연도별, 추이, 매년, 추세; a comparison is shown by province or by year); it never sets a grade. A condition it cannot read stops the SQL leg with `OUT_OF_SCHEMA` instead of being dropped (IMPLEMENTATION.md §7) |
 | Parameter binding | Values are 100% bound. String concatenation is forbidden |
-| PII screen | Person-identifying query patterns (regex) → `PRIVACY_RESTRICTED` |
+| PII screen | Person-identifying query patterns (regex; names, identifier words and formats, person status questions) → `PRIVACY_RESTRICTED`. The question is normalized first (NFKC; invisible characters removed) and identifier formats are matched before masking; disease names, article titles, province names and the Act's patient terms are masked before the name rules. Before 씨·님 a name is a word of 2–6 Hangul syllables (or a Latin or Hanja name) that does not end in a listed title or kinship noun; without 씨·님 it is only the first three syllables of a word starting with one of 86 common surnames that is not a listed common word (IMPLEMENTATION.md §7) |
 | Result size | The parser requests three aggregate shapes (sum, by_year, by_region); a fourth, `raw`, is capped at 500 rows, and only direct callers of `sql.py` can request it. At most 20 regions per QuerySpec |
 
-**Planned, not built:** a statement timeout; validating result values (the portal's `-1` placeholder currently passes, see IMPLEMENTATION.md §7).
+**Planned, not built:** a statement timeout. The portal's `-1` placeholder is left out of every sum and counted in a `no_figure` column; a result with such a cell is not answered.
 
-The public infectious disease statistics are aggregates, so there are 0 personal-data columns. PII control is therefore **demonstrated through query blocking**: a person-identifying question such as "김철수 확진 여부" (whether a named individual is a confirmed case) matches a pattern and is refused before any store is queried. The screen is a set of patterns, not a guarantee: "환자 홍길동의 진단 이력" (the diagnosis history of patient 홍길동, a placeholder name) passes it, and is refused only because the rule router cannot place it (`LOW_ROUTER_CONFIDENCE`). The patterns also refuse some statistics and definition questions, such as "2023년 수두 환자 수" (the 2023 chickenpox patient count); two answerable items of the 60 are refused this way.
+The public infectious disease statistics are aggregates, so there are 0 personal-data columns. PII control is therefore **demonstrated through query blocking**: a person-identifying question such as "김철수 확진 여부" (whether a named individual is a confirmed case) matches a pattern and is refused before any store is queried. The screen is a set of patterns, not a guarantee: "박성은 수두 환자 발생 건수" (박성은 is a placeholder name) passes it, because a name ending in 은 after a closed syllable is read as a two-syllable word and a particle, and both engines answer it with the nationwide total. Before matching, the screen masks disease names, article titles, province names and the Act's patient terms (감염병환자·의사환자…), so "2023년 수두 환자 발생 건수" and "2023년 서울만 수두 환자 발생 건수" are not read as a person; in the committed evaluation, which predates this, two answerable items of the 60 were refused as personal.
 
 ---
 
@@ -141,8 +156,10 @@ Statutes arrive with 조·항·호·목 (article, paragraph, subparagraph, item)
 
 ```
 Statute JSON (법제처 API, the Act only)
-  → Chunk at article granularity; an article over 1,200 characters becomes one chunk per 호 (subparagraph),
-     and the split drops its 항 (paragraph) text (a known bug: 37 paragraphs of 4 articles are not indexed)
+  → Chunk at article granularity (the article's lead sentence, then each 항 with its own 호); an article over
+     1,200 characters is split into its lead sentence and one chunk per 항 (paragraph), and a 항 that is still
+     too long into its text and one chunk per 호 (subparagraph). 213 chunks; the committed evaluation used an
+     earlier 202-chunk build whose split dropped the 항 text of 4 long articles
      meta: {chunk_id, law, article_no, article_title, effective_date, n_chars}
   → Index
      ├── BM25 (bm25s + kiwipiepy morphological tokenizer)   ← without morphology, BM25 is meaningless for Korean
@@ -167,13 +184,13 @@ There is no tuning record for these settings, and there is no dev split.
 
 ```
 Nodes: Article (213, Act + Decree) · DiseaseType (68, the hub rows; surveillance is a property) · Grade (4)
-Edges (260):
-  Article -[:DELEGATES_TO]-> Article      125  (citation "법 제N조" in 시행령 body text, regex)
+Edges (303):
+  Article -[:DELEGATES_TO]-> Article      168  (this Act's articles cited in 시행령 text, regex citation chains)
   DiseaseType -[:CLASSIFIED_AS]-> Grade    67  (the statutory grade from the join hub)
   DiseaseType -[:DEFINED_IN]-> Article     68  (all to 제2조, Article 2 of the Act)
 ```
 
-`DELEGATES_TO` edges are extracted from 시행령 article bodies with the regex `법\s*제(\d+)조(?:의(\d+))?` and matched against the set of statute articles. The rule takes every citation written "법 제N조" in a Decree article's text, paragraphs and subparagraphs (item (목) text is not read). It does not check that the citation delegates, or that it names this Act (2 of the 125 edges come from citations of other acts), and an article number in a list or range written without its own "법" gets no edge (for example 제12조 and 제13조 in "법 제11조부터 제13조까지"); see [IMPLEMENTATION.md](IMPLEMENTATION.md) §7. Instead of free-form Cypher generation there are **3 templates**, one per relation type; regex rules pick the template and fill its parameters. There is no free-form Cypher path, so write clauses never occur.
+`DELEGATES_TO` edges are extracted from the whole text of each 시행령 article (paragraphs, subparagraphs and items) by `cited_articles` in `scripts/build_graph.py`: every "법 제N조", the article numbers that follow it in a list or range without their own "법" ("법 제11조부터 제13조까지 및 제15조" gives 11, 12, 13 and 15), and the Act's formal name in place of "법". "같은 법"/"동법" and a name glued to 법 (의료법) are other acts and give no edge. It does not check that the citation delegates. The committed evaluation used an earlier build with 125 edges, which read only "법 제N조" itself and linked two citations of other acts; see [IMPLEMENTATION.md](IMPLEMENTATION.md) §7. Instead of free-form Cypher generation there are **3 templates**, one per relation type; regex rules pick the template and fill its parameters. There is no free-form Cypher path, so write clauses never occur.
 
 A question that only the graph can answer:
 > "제8조의2가 시행령에 위임한 규정은?" (which provisions of the Enforcement Decree implement the delegation in Article 8-2?)
@@ -187,9 +204,9 @@ A question that only the graph can answer:
 
 ## 7. Composite — multi-source queries
 
-**As built:** a COMPOSITE query runs the document leg and then the SQL leg, each on the whole question. There is no decomposition, no integration step and no cross-source check. The plan stops at the first leg that triggers an enabled abstention. In the evaluation, whole-question document search returns nothing above the reranker's score floor for any of the 6 composite items, so with abstention on all 6 abstain before the SQL leg runs.
+**As built:** a COMPOSITE question is split at its first clause boundary (하고·하며·주고·이고·이며, a comma, or 와/과) where one side has a document keyword of the rule router and the other a statistics keyword. The document leg searches the document clause as written ("…설명" becomes "…설명해줘"; a disease named only in the statistics clause is not added); the SQL leg parses the statistics clause and takes a disease, years or provinces missing there from the whole question, together with the measure, group, breakdown and time conditions written there. A list of provinces, years or breakdowns ('서울과 부산', '2022년과 2023년', '시도별, 연령별') is never cut. Without such a boundary both legs get the whole question. There is no integration step and no cross-source check, and the plan stops at the first leg that triggers an enabled abstention. In the committed evaluation, which predates the split, whole-question document search returned nothing above the reranker's score floor for any of the 6 composite items, so with abstention on all 6 abstained before the SQL leg ran.
 
-**Planned, not built:** decomposing the question into sub-queries, integrating the results, and checking consistency across sources. Example:
+**Planned, not built:** integrating the results and checking consistency across sources (the split into one document clause and one statistics clause, above, is built). Example:
 > "수두의 법정감염병 등급과 신고 기한을 설명하고, 최근 3년 시도별 발생 추이를 보여줘" (explain the statutory disease grade and notification deadline for chickenpox, and show the per-province incidence trend over the last 3 years)
 
 ```
@@ -215,7 +232,7 @@ Response → narrative (article citations) + numbers (aggregates) + sources
 
 If the reason is not recorded as a code, "what was missing" cannot be reconstructed after the fact — the whole error analysis table simply disappears.
 
-**Evidence gate**: an answer needs at least one piece of collected evidence; empty results, and SQL results whose counts are all zero, count as missing. Only with this gate does the "retrieval succeeded but evidence was insufficient" class of abstention become demonstrable. **Planned, not built:** abstaining when the LLM judges its answer unsupported by the evidence. The demo asks the LLM, but a "no" only lowers the confidence to 0.1; the answer is still returned.
+**Evidence gate**: an answer needs at least one piece of collected evidence; empty results, SQL results with a cell carrying the portal's `-1` no-count marker, and SQL results without any count count as missing, while a true count of 0 is an answer. Only with this gate does the "retrieval succeeded but evidence was insufficient" class of abstention become demonstrable. **Planned, not built:** abstaining when the LLM judges its answer unsupported by the evidence. The demo asks the LLM, but a "no" only lowers the confidence to 0.1; the answer is still returned.
 
 ---
 
@@ -225,10 +242,9 @@ If the reason is not recorded as a code, "what was missing" cannot be reconstruc
 built:    elapsed time ≥ 180 s before a leg starts → ABSTAIN(BUDGET_EXCEEDED)
             (gate off: the remaining legs are skipped and the run goes to the evidence gate)
           router returns ABSTAIN, or confidence < 0.5 → ABSTAIN(LOW_ROUTER_CONFIDENCE)
-          a leg finds nothing, a SQL question names no known disease and no grade but has a word ending
-            in a disease suffix, or a SQL tool error (SqlError, including an sqlite error while the SQL tool
-            loads its whitelist or opens the store) → ABSTAIN(that leg's reason code); other unknown names
-            are dropped
+          a leg finds nothing, a SQL question has a condition the parser cannot read, a SQL result has a
+            no-count (-1) cell, or a SQL tool error (SqlError, including an sqlite error while the SQL tool
+            loads its whitelist or opens the store) → ABSTAIN(that leg's reason code)
           answer generation fails or the LLM reply is malformed → the evidence list, marked degraded
           an exception from the document or graph tool → propagates; the API returns HTTP 500
 planned:  step / token / per-tool limits → ABSTAIN(BUDGET_EXCEEDED)
@@ -289,7 +305,7 @@ A condition is the set of enabled abstention gates, passed to `run_query`. The e
 | Language·API | Python 3.11, FastAPI, Pydantic v2 | A wrong verdict, route or reason code assigned to the state model fails immediately (Literal + validate_assignment); items appended to its evidence and cited lists are not checked |
 | Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`; a fixed plan per route), with the plain loop `run_query` kept as the reference engine | Explicit control over abstention: the gates are deterministic code nodes, and both engines give the same results. Only the 180-second deadline is enforced, and there are no retries |
 | Structured | SQLite (read-only) | Embedded; `sql.py` is SQLite-only, so a server database would need a new connector |
-| Vector | NumPy, in memory (202 × 1024 float32, cached as `.npy`) | 202 chunks need no vector database. The documented server command runs one Uvicorn worker, so one process holds the models and writes the trace file (its qid counter restarts on each launch) |
+| Vector | NumPy, in memory (213 × 1024 float32, cached in one `<chunk file>.emb.npz` per chunk file with the per-chunk text sha256 and the model name) | 213 chunks need no vector database. The documented server command runs one Uvicorn worker, so one process holds the models and writes the trace file |
 | Graph | Ladybug (embedded openCypher) | Kùzu upstream archived (2025-10) → successor fork. No server required |
 | Embedding | BGE-m3-ko | Korean dense retrieval (CPU by default; `RCA_DEVICE` overrides) |
 | Lexical search | bm25s + kiwipiepy | A Korean morphological tokenizer is mandatory |
@@ -306,14 +322,14 @@ Three answers to "so what makes this different from ordinary RAG?":
 
 1. **Path selection** — ordinary RAG runs every query through vector search. Here, numeric queries route to SQL and relational queries to the graph. The effect of this choice has not been measured: no always-call-everything (`always_all`) baseline was run, and the evaluation holds routing fixed and varies only the abstention policy.
 2. **Quantifying abstention** — plenty of RAG systems emit "I don't know," but measuring abstention with a risk–coverage curve (AURC) and attributing it to each gate (leave-one-out and exact Shapley values) is rare. The shipped result cuts both ways: abstention lowers risk at its operating point but ranks answerable against unanswerable queries less well (see the README).
-3. **Tool execution success ≠ sufficient evidence** — a successful tool call is not enough: empty results, and SQL results whose counts are all zero, count as missing evidence, and the reason for each abstention is recorded as a code.
+3. **Tool execution success ≠ sufficient evidence** — a successful tool call is not enough: empty results and SQL results with a no-count (`-1`) cell count as missing evidence, and the reason for each abstention is recorded as a code.
 
 ---
 
 ## 14. Limitations (honestly)
 
 - It is planned orchestration, not an autonomous multi-agent system; the ReAct baseline was planned and not built.
-- Decree-to-Act links (`DELEGATES_TO`) are the largest edge type of the graph (125 of 260); the rule does not check that a citation delegates or that it names this Act (2 edges come from other acts), it misses article numbers in a list or range written without their own "법", and citations within one statute are not extracted.
+- Decree-to-Act links (`DELEGATES_TO`) are the largest edge type of the graph (168 of 303); they are citations, not checked to be delegations, and citations within one statute are not extracted.
 - Answer content is not scored: the evaluation generates no answer text, and EM/F1 and manual scoring are not built.
 - Domain independence is not tested: the system has run on one domain only, and its rules are written for that domain.
 - Known bugs are listed in [IMPLEMENTATION.md](IMPLEMENTATION.md) §7.

@@ -19,10 +19,10 @@ A third outcome, `CLARIFY`, is defined in the state model but not implemented.
 | SQL | SQLite (read-only) | numbers · aggregation · trends | "2023년 시도별 수두 발생 건수" (2023 chickenpox case counts by province) |
 | Document | dense (BGE-m3-ko, in-memory NumPy) + BM25(kiwi) + reranker | definitions · descriptions | "제2급감염병 신고 기한은?" (what is the reporting deadline for a Class 2 infectious disease?) |
 | Graph | Ladybug (openCypher) | relations · hierarchy | "제8조의2가 시행령에 위임한 규정" (the provisions Article 8-2 delegates to the Enforcement Decree) |
-| Composite | document + SQL legs on the whole question (no decomposition into sub-questions) | compound | "수두 신고기준 설명 + 최근 3년 추이" (explain the chickenpox reporting criteria + the last 3 years' trend) |
+| Composite | the question split into a document clause and a statistics clause, one leg each | compound | "수두 신고기준 설명 + 최근 3년 추이" (explain the chickenpox reporting criteria + the last 3 years' trend) |
 | Abstain | — | no evidence | "김철수 확진 여부" (whether a named individual is a confirmed case — PII) · "2030년 전망" (2030 outlook — out of range) |
 
-The pipeline runs as a LangGraph `StateGraph` (`src/rca/workflow.py`). The abstention gates are deterministic code nodes, not LLM decisions, and every leg checks the 180-second deadline before it starts. The plain loop it was ported from (`run_query` in `src/rca/orchestrator.py`) stays as the reference engine (`--engine loop` for the runners, `RCA_ENGINE=loop` for the demo server); the two give the same verdicts and the same trace lines on all 7,130 committed evaluation runs and on 3,480 scripted gate combinations (`python -m rca.workflow`).
+The pipeline runs as a LangGraph `StateGraph` (`src/rca/workflow.py`). The abstention gates are deterministic code nodes, not LLM decisions, and every leg checks the 180-second deadline before it starts. The plain loop it was ported from (`run_query` in `src/rca/orchestrator.py`) stays as the reference engine (`--engine loop` for the runners, `RCA_ENGINE=loop` for the demo server); the two gave the same verdicts and the same trace lines on the 7,130 runs in `eval/runs/`, `eval/runs_confirmation/` and `eval/go_no_go/runs_v1/` when the port was made, and give them on 3,480 scripted runs (174 scripts × 10 gate sets × answer generation on and off, `python -m rca.workflow`).
 
 ```mermaid
 graph TD;
@@ -46,15 +46,15 @@ graph TD;
 	abstain --> __end__;
 ```
 
-With abstention on, all 6 composite items of the evaluation abstain: the document leg, searched with the whole question, returns no chunk above the reranker's score floor, so the SQL leg never runs. With abstention off all 6 get an `ANSWER` verdict: four with SQL evidence and two with no evidence at all.
+In the committed evaluation, which predates the composite split, with abstention on all 6 composite items abstain: the document leg, searched with the whole question, returns no chunk above the reranker's score floor, so the SQL leg never runs. With abstention off all 6 get an `ANSWER` verdict: four with SQL evidence and two with no evidence at all.
 
 ## Data (all public)
 
 | Store | Scale | Source |
 |---|---|---|
-| Structured | 15,360 rows (64 diseases × 2015~2026 × 20 regions), of which 600 are `-1`, a value the portal exports instead of a count for 30 disease-years (all 20 regions at once); the store has no counts for those years. Aggregate queries do not yet exclude them ([known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)) | [KDCA Infectious Disease Portal](https://dportal.kdca.go.kr) |
-| Document | 202 chunks of 감염병예방법 (the Act). The Enforcement Decree is fetched too and feeds the graph; the Enforcement Rules are fetched but not used yet | [Korean Law Information Center](https://www.law.go.kr) |
-| Graph | 285 nodes (213 articles · 68 diseases · 4 grades) · 260 edges: 125 Decree-to-Act links (`DELEGATES_TO`), 67 grade links, 68 links to Article 2 | articles parsed from the statutes above; Decree-to-Act links from "법 제N조" citations found by regular expression (no LLM; the rule has known misses and false links, see [known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)); disease records and grade assignments from the join hub (the 4 grade nodes are fixed in code) |
+| Structured | 15,360 rows (64 diseases × 2015~2026 × 20 regions), of which 600 are `-1`, a value the portal exports instead of a count for 30 disease-years (all 20 regions at once); the store has no counts for those years. Queries leave them out of every sum, and a question that covers such a cell is not answered | [KDCA Infectious Disease Portal](https://dportal.kdca.go.kr) |
+| Document | 213 chunks of 감염병예방법 (the Act; long articles split by paragraph — the committed evaluation used an earlier 202-chunk build that dropped the paragraph text of 4 long articles). The Enforcement Decree is fetched too and feeds the graph; the Enforcement Rules are fetched but not used yet | [Korean Law Information Center](https://www.law.go.kr) |
+| Graph | 285 nodes (213 articles · 68 diseases · 4 grades) · 303 edges: 168 Decree-to-Act citation links (`DELEGATES_TO`), 67 grade links, 68 links to Article 2 (the committed evaluation used an earlier build with 125 citation links) | articles parsed from the statutes above; Decree-to-Act links from "법 제N조" citations and the list and range members that follow them, found by regular expression (no LLM; citations, not checked to be delegations, see [known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)); disease records and grade assignments from the join hub (the 4 grade nodes are fixed in code) |
 | Join hub | 67 of the 68 statistical disease types matched to a statutory grade (98.5%) | `data/disease_hub.csv` |
 
 ## Running
@@ -69,15 +69,25 @@ LAW_OC=YOUR_OC_KEY python scripts/fetch_law.py  # 3 statutes; LAW_OC is your law
 # data/law/law_grade_diseases.json, which no script in this repository produces.
 python scripts/build_sqlite.py          # structured store
 python scripts/build_document_chunks.py # document chunking
-python scripts/build_graph.py           # knowledge graph (builds next to the old graph and swaps it in when done)
+python scripts/build_graph.py           # knowledge graph (builds next to the old graph and swaps it in when done;
+                                        # a graph folder left by an old Kùzu build at that path must be removed by hand)
+# These write into data/. The committed traces and the heldout_v2 "before" run use the stores already there, so to
+# rebuild next to them, build into another folder and point RCA_DATA_DIR at it (all three stores must be there;
+# the agents stop at start when one is missing):
+#   python scripts/build_document_chunks.py --out data_v2/documents/law_chunks.jsonl
+#   python scripts/build_graph.py --out data_v2/graph/idc.kuzu        # a file path, not a folder
+#   (--out must name a file called law_chunks.jsonl or idc.kuzu; anything else, and any existing folder or link, is refused)
+#   mkdir -p data_v2/structured && cp data/structured/kdca.db data_v2/structured/
+#   RCA_DATA_DIR=data_v2 PYTHONPATH=src python eval/run_eval.py --out eval/out/run_v2
 # First run only: download the embedding and reranker models through the document agent's self-check.
 # Later runs load them from the Hugging Face cache (src/rca/tools/docs.py sets HF_HUB_OFFLINE=1 unless it is set).
 HF_HUB_OFFLINE=0 python src/rca/tools/docs.py
 
 # 2) Demo server (the LLM is an OpenAI-compatible endpoint, default http://localhost:30070/v1)
-#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list (cut at 600 characters), not generated text;
+#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list (document chunks cut at 300 characters), not generated text;
 #    the response marks such an answer with "degraded": true. Only JSON requests (Content-Type: application/json) from this site are accepted,
-#    and the Host must be in RCA_ALLOWED_HOSTS (comma-separated, default localhost,127.0.0.1).
+#    and the Host must be in RCA_ALLOWED_HOSTS (comma-separated host names without a port, default localhost,127.0.0.1).
+#    A question longer than 1,000 characters gets HTTP 422.
 PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 #   → http://localhost:8000  (single-page UI)
 
@@ -102,9 +112,11 @@ python eval/analyze_eval.py eval/out/run1   # with no argument it reads the comm
 python eval/check_paper_numbers.py
 ```
 
-The LLM endpoint is set with `RCA_LLM_BASE` (the base URL including `/v1`; default `http://localhost:30070/v1`) and `RCA_LLM_MODEL`. It must serve OpenAI-style `GET /models` and `POST /chat/completions` without an API key (none is sent). The server checks `GET /models` (HTTP 200, 5-second timeout) before LLM routing and, separately, before answer generation: a failed check before routing means rule routing, and a failed check before generation means the answer is the evidence list (cut at 600 characters). A chat call has a 60-second timeout, and its reply must contain a JSON object within the call's token limit (384 tokens for routing, 800 for an answer; a reasoning model such as the default gpt-oss-20b can spend them before answering). A routing call that fails (HTTP, timeout or JSON error, or a reply without a numeric `conf`) falls back to the rules; an answer call that fails, or whose reply has no string `answer` or no `confidence` between 0 and 1, gives the evidence list instead, marked `"degraded": true` in the response and in the trace. `supported` counts as true only when it is `true` or the string `"true"`. Embedding and reranking run on CPU by default (`RCA_DEVICE` overrides).
+The LLM endpoint is set with `RCA_LLM_BASE` (the base URL including `/v1`; default `http://localhost:30070/v1`) and `RCA_LLM_MODEL`. It must serve OpenAI-style `GET /models` and `POST /chat/completions` without an API key (none is sent). The server checks `GET /models` (HTTP 200, 5-second timeout) before LLM routing and, separately, before answer generation: a failed check before routing means rule routing, and a failed check before generation means the answer is the evidence list. A chat call has a 60-second timeout, and its reply must contain a JSON object within the call's token limit (384 tokens for routing, 800 for an answer; a reasoning model such as the default gpt-oss-20b can spend them before answering). A routing call that fails (HTTP, timeout or JSON error) or whose reply has no numeric `conf` (missing, a string or a boolean) falls back to the rules; a reply whose `route` is missing or unknown means ABSTAIN. An answer call that fails, or whose reply lacks a non-empty string `answer`, a boolean `supported` (or the string `"true"` or `"false"`) or a numeric `confidence` between 0 and 1, gives the evidence list instead, marked `"degraded": true` in the response and in the trace; `supported` false lowers the confidence to 0.1. Embedding and reranking run on CPU by default (`RCA_DEVICE` overrides).
 
 ## Evaluation — does abstention prevent answers to unanswerable questions?
+
+The numbers in this section and the next come from the committed traces (`eval/runs/`), made by the code and stores before the fixes listed in [docs/IMPLEMENTATION.md §7](docs/IMPLEMENTATION.md#7-limitations-honestly) (for example, the current code refuses the four unanswerable items that the committed run answers). The fixes are measured on a separate set built and frozen before them (`eval/qa/heldout_v2.jsonl`); those results are not reported here.
 
 Evaluation conditions: rule router, answer generation off, no LLM calls. **Risk** is the share of
 answered items whose gold label is unanswerable; answer text is neither generated nor scored. With
@@ -136,7 +148,8 @@ Two results that cut against the system, both in [eval/RESULTS.md](eval/RESULTS.
 - **On these 60 items, the shipped configuration is dominated.** The evidence gate alone answers 41 of 60 at
   risk 0.098 (4 of 41) — six more answered items than the full five-gate policy, and *the same four*
   unanswerable items answered (g034, g036, g037, g041: each names a disease or place that the store does not
-  have, and the query parser drops the name; see [known limitations](docs/IMPLEMENTATION.md#7-limitations-honestly)).
+  have, and the query parser of the committed run dropped the name; the current parser refuses all four, see
+  [docs/IMPLEMENTATION.md §7](docs/IMPLEMENTATION.md#7-limitations-honestly)).
   The other four gates refuse 6 further queries, all gold-answerable, and prevent none.
 - **A zero evidence count, read off the OFF condition alone, beats the policy.** It refuses
   15 queries of which 12 are truly unanswerable — precision 0.800 against the policy's 0.480
@@ -197,12 +210,12 @@ leave-one-out gives it the opposite sign (+0.014).
 
 - **Instrumentation first** — 1 tool call = 1 JSONL line. The routing and abstention metrics are computed from this log joined with the gold labels.
 - **A successful tool call ≠ sufficient evidence** — even when retrieval returns results, an answer is given only after the evidence gate is passed.
-- **The graph is built without an LLM** — articles come from the statute JSON, strings of the form "법 제N조" ("Article N of the Act") in the Enforcement Decree are matched by regular expression (reproducible, though the rule has known misses and false links), and the disease grades come from the join hub.
-- **Security is not negotiable** — SQL is read-only · SELECT-only · parameter-bound · whitelisted; questions that match person-identifying patterns are refused before routing (a pattern list: it misses some person-identifying questions and refuses some statistics questions, e.g. "2023년 수두 환자 수").
+- **The graph is built without an LLM** — articles come from the statute JSON, citations of the form "법 제N조" ("Article N of the Act") in the Enforcement Decree, with the list and range members that follow them, are matched by regular expression (reproducible; citations, not checked to be delegations), and the disease grades come from the join hub.
+- **Security is not negotiable** — SQL is read-only · SELECT-only · parameter-bound · whitelisted; questions that match person-identifying patterns are refused before routing (a pattern list, run after masking disease names and article titles: it can miss person-identifying questions and refuse some others).
 
 ## Notice
 
-The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git); a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is.
+The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git); a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. Nothing is sent to a tracing service: the LangGraph engine ignores LangSmith settings in the environment. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is.
 Statute full texts are not redistributed but reproduced via `scripts/fetch_law.py` (source: 법제처 / Ministry of Government Legislation, KOGL).
 
 ## License

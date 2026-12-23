@@ -90,6 +90,9 @@ def main() -> None:
             for l in HELDOUT.read_text(encoding="utf-8").split("\n") if l.strip()}
     rows, corrupt = read_traces(runs)
     if corrupt:
+        if baseline:   # 커밋된 기준선에는 깨진 줄이 없다: 커밋된 결과를 덮지 않고 멈춘다
+            sys.exit(f"{runs}: 깨진 줄·끝나지 않은 시도 {len(corrupt)}개(예: {corrupt[0]}) — 커밋된 기준선이 온전하지 않다"
+                     "(git status 로 확인하라)")
         print(f"⚠ 깨진 줄 {len(corrupt)}")
     by = defaultdict(list)
     for r in rows:

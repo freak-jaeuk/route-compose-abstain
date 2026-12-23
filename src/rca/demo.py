@@ -30,8 +30,9 @@ GOLD = ROOT / "eval/qa/demo_gold.jsonl"
 
 # ---------------------------------------------------------------- stub 데이터 계층
 # ponytail: 실제 SQLite·문서·그래프 검색 대신 상수(이전 보험 초안의 스키마). 스키마 경계와 실패 모드도 실제
-# 시스템과 다르다 — stub 은 읍면동 단위를 OUT_OF_SCHEMA 로 거절하지만, 실제 orchestrator 는 17개 시도가 아닌
-# 지역명을 무시하고 전국 합계로 답한다(eval/runs/proposed.jsonl g036·g037).
+# 시스템과 다르다 — stub 은 읍면동 단위를 OUT_OF_SCHEMA 로 거절한다. 커밋된 평가 실행(eval/runs/proposed.jsonl,
+# 수정 전 코드)은 17개 시도가 아닌 지역명을 버리고 전국 합계로 답했고(g036·g037), 지금 orchestrator 는 그런 질문을
+# OUT_OF_SCHEMA 로 거절한다.
 SCHEMA = {"claim_stats": ["region", "year", "amount"]}
 COVERAGE_YEARS = range(2019, 2025)
 GRANULARITY = {"지역", "시도"}  # 읍면동 단위는 존재하지 않음

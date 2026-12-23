@@ -11,7 +11,8 @@ Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Resu
 >
 > - **§1–§3** — The evaluation calls no LLM (rule router, answer generation off); the LLM is called only by the demo server and, when an endpoint is up, by the `llm.py`/`router.py` self-checks on fixed test strings.
 >   Data collection and the first model download need the network, and the demo server calls its LLM endpoint. There is no Query Analyzer stage, no
->   decomposition of COMPOSITE queries (the document leg, then the SQL leg, run on the whole question), no tool retries
+>   decomposition of COMPOSITE queries beyond one document clause and one statistics clause (the document leg runs on
+>   the first, then the SQL leg on the second; nothing integrates or cross-checks the two), no tool retries
 >   or fallback paths, and no verify stage beyond per-leg failure checks and an empty-evidence gate. `CLARIFY` and its
 >   reason codes are never emitted.
 > - **§4, §9** — The step, token and per-tool budget limits are defined but never given the executed steps; only the
@@ -203,8 +204,8 @@ Implementation: [`src/rca/state.py`](src/rca/state.py) · [`src/rca/trace.py`](s
 ### 5.2 Document Agent — retrieval pipeline
 
 ```
-shipped:  statute JSON (법제처 API, the Act only) → article-level chunks (above 1,200 characters, one chunk per 호;
-          the split drops the 항 text, a known bug) → index
+shipped:  statute JSON (법제처 API, the Act only) → article-level chunks (above 1,200 characters, the lead sentence and
+          one chunk per 항 with its 호, a 항 still too long split per 호; 213 chunks) → index
                                             ├── BM25 (kiwi morphological tokenizer)
                                             └── Dense (BGE-m3-ko, in-memory NumPy)
           query → BM25, then dense → RRF fusion → cross-encoder rerank (top-30 → top-5; the orchestrator keeps 3)
@@ -261,7 +262,7 @@ In the plan, each tool fixes its input/output JSON schema, and **the schema is t
 | Role | Default (embedded) | Optional (server) |
 |---|---|---|
 | Structured | SQLite (read-only connection) | — (PostgreSQL was planned, never wired in) |
-| Vector | NumPy array in memory (cached as `.npy`) | — (Qdrant was planned, never wired in) |
+| Vector | NumPy array in memory (cached as `.npz` with per-chunk text hashes) | — (Qdrant was planned, never wired in) |
 | Graph | **Ladybug** (openCypher, embedded) | Neo4j (unverified) |
 
 **Rationale** — Running immediately after `pip install` with no external server is the practical precondition for reproducibility (there is no container runtime on the dev box).

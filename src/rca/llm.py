@@ -18,6 +18,7 @@ import urllib.request
 
 BASE = os.environ.get("RCA_LLM_BASE", "http://localhost:30070/v1")
 MODEL = os.environ.get("RCA_LLM_MODEL", "openai/gpt-oss-20b")
+_SURROGATE = re.compile(r"[\ud800-\udfff]")   # 짝 없는 서로게이트('\ud800'): UTF-8 로 쓸 수 없어 trace·응답을 쓰다 죽는다
 
 
 class LLMError(Exception):
@@ -26,8 +27,9 @@ class LLMError(Exception):
 
 def chat(messages: list[dict], max_tokens: int = 512, temperature: float = 0.0,
          timeout: int = 60) -> dict:
-    """단일 호출. 반환 {content, tokens_in, tokens_out, model}. 실패와 형식이 틀린 응답은 LLMError.
-    model 은 응답이 밝힌 모델 이름(없으면 None) — trace 에 실제로 돈 모델을 적는다."""
+    """단일 호출. 반환 {content, tokens_in, tokens_out, model}. 실패와 형식이 틀린 응답(본문에 짝 없는 서로게이트가 든
+    것도)은 LLMError — 그 오류 글도 UTF-8 로 쓸 수 있다(답변 생성이 trace 에 적는다). model 은 응답이 밝힌 모델 이름
+    (없거나 문자열이 아니거나 짝 없는 서로게이트가 들면 None) — trace 에 실제로 돈 모델을 적는다."""
     body = json.dumps({"model": MODEL, "messages": messages,
                        "temperature": temperature, "max_tokens": max_tokens}).encode()
     req = urllib.request.Request(f"{BASE}/chat/completions", data=body,
@@ -37,26 +39,30 @@ def chat(messages: list[dict], max_tokens: int = 512, temperature: float = 0.0,
             d = json.load(r)
     except Exception as e:  # noqa: BLE001
         raise LLMError(f"LLM 호출 실패: {e}") from e
-    try:   # choices 가 없거나 비었거나, message·usage 가 null 이거나, content 가 문자열이 아닌 응답
+    try:   # choices 가 없거나 비었거나, message·usage 가 null 이거나, content 가 문자열이 아니거나, 토큰 수가 수가 아닌 응답
         msg = d["choices"][0]["message"]
         usage = d.get("usage") or {}
-        return {"content": (msg.get("content") or "").strip(),
-                "tokens_in": usage.get("prompt_tokens", 0),
-                "tokens_out": usage.get("completion_tokens", 0),
-                "model": d.get("model")}
-    except (KeyError, IndexError, TypeError, AttributeError) as e:
-        raise LLMError(f"응답 형식 오류: {str(d)[:120]}") from e
+        content, model = (msg.get("content") or "").strip(), d.get("model")
+        if _SURROGATE.search(content):
+            raise ValueError("본문에 짝 없는 서로게이트가 있다")
+        return {"content": content,
+                "tokens_in": int(usage.get("prompt_tokens") or 0),   # null 은 0
+                "tokens_out": int(usage.get("completion_tokens") or 0),
+                "model": model if isinstance(model, str) and not _SURROGATE.search(model) else None}
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError, ArithmeticError) as e:
+        raise LLMError(f"응답 형식 오류: {repr(d)[:120]}") from e   # repr: 본문이 JSON 문자열이어도 서로게이트를 옮기지 않는다
 
 
 def chat_json(messages: list[dict], max_tokens: int = 512, **kw) -> dict:
-    """content 의 첫 `{` 부터 마지막 `}` 까지를 JSON 객체 하나로 파싱해 함께 반환(실패하면 LLMError). reasoning 모델 대비 넉넉한 토큰."""
+    """content 의 첫 `{` 부터 마지막 `}` 까지를 JSON 객체 하나로 파싱해 함께 반환. reasoning 모델 대비 넉넉한 토큰.
+    호출 실패와 읽을 수 없는 응답은 무엇이든 LLMError 로만 낸다(부르는 쪽은 LLMError 만 잡으면 된다)."""
     res = chat(messages, max_tokens=max_tokens, **kw)
     m = re.search(r"\{.*\}", res["content"], re.S)
     if not m:
         raise LLMError(f"JSON 없음: {res['content'][:120]}")
     try:
         res["json"] = json.loads(m.group(0))
-    except json.JSONDecodeError as e:
+    except (ValueError, RecursionError) as e:   # 문법 오류·4300자리 넘는 정수(ValueError)·너무 깊은 중첩(RecursionError)
         raise LLMError(f"JSON 파싱 실패: {e}") from e
     return res
 
@@ -71,6 +77,32 @@ def ping(timeout: int = 5) -> bool:
 
 
 if __name__ == "__main__":
+    import io
+    from unittest import mock
+
+    # 오프라인(가짜 응답): 토큰 수는 정수(null 은 0)이고, 읽을 수 없는 응답은 무엇이든 LLMError 로만 나온다
+    def fake(content: str, usage: dict, model="m", body: bytes = b""):   # json.dumps 는 서로게이트를 \ud800 으로 적는다
+        body = body or json.dumps({"model": model, "choices": [{"message": {"content": content}}], "usage": usage}).encode()
+        return mock.patch.object(urllib.request, "urlopen", lambda req, timeout=None: io.BytesIO(body))
+    with fake('{"route": "SQL"}', {"prompt_tokens": None, "completion_tokens": "2"}):
+        r = chat_json([])
+    assert (r["json"], r["tokens_in"], r["tokens_out"], r["model"]) == ({"route": "SQL"}, 0, 2, "m"), r
+    for model in ("\ud800", ["\ud800"], 7):   # 문자열이 아니거나 UTF-8 로 쓸 수 없는 모델 이름은 None(trace 를 쓰다 죽지 않게)
+        with fake('{"a": 1}', {}, model):
+            assert chat_json([])["model"] is None, repr(model)
+    for content, usage, *body in (('{"a": ' + "[" * 10_000 + "]" * 10_000 + "}", {}),   # 너무 깊은 중첩
+                                  ('{"a": ' + "9" * 5000 + "}", {}),                    # 4300자리 넘는 정수
+                                  ('{"a": 1}', {"prompt_tokens": "많음"}), ('{"a": 1}', {"prompt_tokens": float("inf")}),
+                                  ("\ud800 JSON 아님", {}), ('{"a": 1} \ud800', {}),     # 본문에 짝 없는 서로게이트
+                                  ("", {}, b'"\\ud800"')):                                # 응답 전체가 그런 JSON 문자열
+        try:
+            with fake(content, usage, "m", *body):
+                chat_json([])
+        except LLMError as e:
+            str(e).encode("utf-8")   # 오류 글은 답변 생성이 trace 에 적는다 — 짝 없는 서로게이트를 옮기지 않는다
+            continue
+        raise AssertionError(f"LLMError 가 아니다: {content[:12]!r}… {usage}")
+    print("llm.py 오프라인 점검 OK")
     if not ping():
         print(f"vLLM 서버 없음({BASE}) — 스킵")
         raise SystemExit(0)

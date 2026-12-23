@@ -14,13 +14,16 @@
 
 from __future__ import annotations
 
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import ladybug
 
 ROOT = Path(__file__).resolve().parents[3]
-DB = ROOT / "data/graph/idc.kuzu"
+DATA = (ROOT / os.environ.get("RCA_DATA_DIR", "data")).resolve()   # 저장소 폴더(기본 data/; 다시 지은 저장소는 다른 폴더)
+DB = DATA / "graph/idc.kuzu"
 
 # 파라미터만 바인딩. 구조는 고정 문자열이라 주입 불가.
 T1 = ("MATCH (d:DiseaseType {name:$name})-[:CLASSIFIED_AS]->(g:Grade) "
@@ -31,6 +34,86 @@ T3 = ("MATCH (e:Article)-[:DELEGATES_TO]->(a:Article {no:$no}) "
       "RETURN a.no, a.title, e.no, e.title ORDER BY e.no")
 
 ARTICLE_RE = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
+# 저장소 이름에서 유도하지 못하는 통칭(음역·옛 이름). 닫힌 목록
+COMMON_NAMES = {"메르스": "중동호흡기증후군(MERS)", "사스": "중증급성호흡기증후군(SARS)", "원숭이두창": "@엠폭스",
+                "MPOX": "@엠폭스"}
+_GLUE = "와과및년"   # 이 글자 바로 뒤에 붙여 쓴 병 이름은 따로 쓴 이름이다('수두와홍역', '2023년수두')
+# 세 글자 이하 한글 표기 바로 뒤에 붙어도 같은 병인 말: 조사와 '환자·발생·감염…'('수두환자', '홍역은', '탄저균'). 다른
+# 말이 붙으면 다른 낱말이다('수두룩', '사스코로나바이러스')
+_AFTER = re.compile(r"(?:은|는|이|가|을|를|의|에|에서|에게|와|과|도|만|으로|로|까지|부터|이나|나|랑|이랑|하고|처럼|보다|"
+                    r"란|이란|라는|이라는|등|및|환자|감염|감염증|발생|확진|사례|건수|접종|백신|예방|신고|진단|유행|관리|"
+                    r"병원체|병|균|바이러스)*")
+
+
+def compact(s: str) -> str:
+    """이름 비교용: 공백·'@'·가운뎃점·하이픈을 빼고 영문은 대문자로('지카바이러스 감염증' = '지카바이러스감염증',
+    '@엠폭스' = '엠폭스', '크로이츠펠트-야콥병' = '크로이츠펠트야콥병', 'sfts' = 'SFTS')."""
+    return re.sub(r"[\s@·ㆍ-]", "", s).upper()
+
+
+def disease_forms(names) -> list[tuple[str, str]]:
+    """(표기, 이름). 저장소·그래프 이름에서 규칙으로 유도한다: 이름 그대로, 괄호를 뺀 이름('중동호흡기증후군'), 끝의
+    '감염증'을 뺀 이름('카바페넴내성장내세균목'), 끝의 '증'·'병'을 뺀 세 글자 이상의 줄기('쯔쯔가무시'), 괄호 안 영문
+    약어('SFTS', 'CRE 감염증'), 괄호 안 한글 수식어를 앞에 둔 이름('선천성 풍진'), '및'으로 묶인 이름의 각 부분
+    ('크로이츠펠트-야콥병'), 그리고 COMMON_NAMES."""
+    out = []
+    for n in sorted(names):
+        out.append((n, n))
+        for part in re.split(r"\s+및\s+", n):
+            base = re.sub(r"\([^)]*\)", "", part).strip()
+            out += [(base, n), (re.sub(r"\s*감염증$", "", base), n)]
+            if re.search(r"[^염][증병]$", base) and len(compact(base)) >= 4:
+                out.append((base[:-1], n))
+            out += [(f"{q} {base}", n) for q in re.findall(r"\(([^)A-Za-z]+)\)", part)]
+        for ab in re.findall(r"\(([A-Za-z]+)\)", n):
+            out.append((ab, n))
+            if n.endswith("감염증"):
+                out.append((f"{ab} 감염증", n))
+    return out + [(k, v) for k, v in COMMON_NAMES.items() if v in names]
+
+
+def disease_aliases(names) -> dict[str, str | None]:
+    """질문에서 찾을 병 이름 표기(compact) → 이름(disease_forms). 둘 이상의 이름에 걸리는 표기는 None(모호: '풍진' 은
+    선천성·후천성, '매독' 은 선천성·1기·2기…)."""
+    out: dict[str, str | None] = {}
+    for form, name in disease_forms(names):
+        k = compact(form)
+        if len(k) >= 2:
+            out[k] = name if out.get(k, name) == name else None
+    return out
+
+
+@lru_cache(maxsize=None)
+def _alias_re(k: str) -> re.Pattern:
+    """표기(compact) 하나를 원문에서 찾는 식. 네 글자 이상이면 글자 사이의 공백·'@'·가운뎃점·하이픈을 건너뛴다
+    ('지카 바이러스 감염증'). 더 짧으면 붙여 쓴 그대로만 찾는다(낱말 경계를 넘어 '건수 두 배'에서 '수두'를 만들지 않게)."""
+    return re.compile(r"[\s@·ㆍ-]*".join(map(re.escape, k)) if len(k) >= 4 else re.escape(k), re.I)
+
+
+def find_diseases(question: str, aliases: dict[str, str | None]) -> tuple[set, bool]:
+    """질문에 든 병 이름 → (이름 집합, 모호한 표기가 있었나). 겹치는 표기는 긴 것만 센다('B형간염' 안의 '형간염' 따위).
+    다른 낱말 안에 든 표기(바로 앞이 한글·영문이고 _GLUE 가 아님: '원숭이두창'이 아닌 낱말 안의 '두창', '텍사스'의
+    '사스'), 영문 약어 뒤에 숫자나 '-영문'이 붙은 것('SARS-CoV-2'), 세 글자 이하 표기 뒤에 _AFTER 가 아닌 한글이 붙은 것
+    ('수두증'·'수두룩'·'사스코로나바이러스')은 병 이름으로 세지 않고 모호하다고
+    표시한다 — 그 낱말을 버린 채 답하지 않게. 영어 낱말 안의 영문 약어('increase' 안의 CRE)는 아예 세지 않는다."""
+    spans = sorted(((m.start(), m.end(), k) for k in aliases for m in _alias_re(k).finditer(question)),
+                   key=lambda x: (x[0] - x[1], x[0]))   # 긴 것 먼저
+    taken, names, ambiguous = [], set(), False
+    for a, b, k in spans:
+        prev, nxt = question[a - 1] if a else "", question[b:b + 1]
+        if k.isascii() and (re.match(r"[A-Za-z]", prev) or re.match(r"[A-Za-z]", nxt)):
+            continue   # 영어 낱말 안의 약어('increase' 안의 CRE)는 병 이름이 아니다
+        if any(a < y and x < b for x, y in taken):
+            continue
+        taken.append((a, b))
+        tail = re.match(r"[가-힣]*", question[b:]).group(0)
+        if (aliases[k] is None or (re.match(r"[가-힣A-Za-z]", prev) and prev not in _GLUE)
+                or (k[-1:].isascii() and re.match(r"[0-9]|-[A-Za-z]", question[b:b + 2]))   # SARS-CoV-2, SARS2
+                or (len(k) <= 3 and tail and not _AFTER.fullmatch(tail))):   # 수두증·수두룩·사스코로나바이러스
+            ambiguous = True
+        else:
+            names.add(aliases[k])
+    return names, ambiguous
 
 
 class GraphAgent:
@@ -39,6 +122,10 @@ class GraphAgent:
             raise FileNotFoundError(f"그래프 DB 없음: {db} (build_graph.py 먼저)")
         self.con = ladybug.Connection(ladybug.Database(str(db), read_only=True))
         self.diseases = {r[0] for r in self._rows("MATCH (d:DiseaseType) RETURN d.name")}
+        self.aliases = disease_aliases(self.diseases)
+        # 개인정보 패턴이 사람으로 읽지 않게 가릴 말: 병 이름·별칭과 조문 제목(sql.guard_pii 의 safe_terms)
+        titles = {r[0] for r in self._rows("MATCH (a:Article) RETURN a.title") if r[0]}
+        self.safe_terms = tuple(sorted({f for f, _ in disease_forms(self.diseases)} | titles, key=len, reverse=True))
 
     def _rows(self, cypher: str, params: dict | None = None) -> list[list]:
         r = self.con.execute(cypher, params or {})
@@ -61,10 +148,14 @@ class GraphAgent:
                 for a, at, e, et in self._rows(T3, {"no": article_no})]
 
     # ── 라우팅 (규칙; LLM 템플릿 선택은 추후) ────────────────
+    def find_diseases(self, q: str) -> tuple[set, bool]:
+        """질의에 든 병 이름(별칭은 저장소 이름으로) 집합과 모호한 표기가 있었는지."""
+        return find_diseases(q, self.aliases)
+
     def _find_disease(self, q: str) -> str | None:
-        # 질의에 포함된 등록 질병명 중 가장 긴 것
-        hits = [d for d in self.diseases if d and d in q]
-        return max(hits, key=len) if hits else None
+        """질의가 지목한 병 하나. 둘 이상이거나 모호한 표기('풍진')면 None — 하나만 골라 답하지 않는다."""
+        names, ambiguous = self.find_diseases(q)
+        return next(iter(names)) if len(names) == 1 and not ambiguous else None
 
     def query(self, question: str) -> dict:
         """질의 유형을 규칙으로 판별해 템플릿 선택. 결과+근거 반환.

@@ -8,6 +8,7 @@
 추정치와 실측치를 나란히 놓는다.
 
 용례:  python eval/loo_ablation.py
+자체 검사: python eval/loo_ablation.py --selftest (지어낸 조건, 파일을 읽거나 쓰지 않는다)
 """
 
 from __future__ import annotations
@@ -50,6 +51,16 @@ def load():
     return gold, by
 
 
+def _assert_complete(by, gold) -> None:
+    """기준(proposed)과 LOO 조건마다 끝난 문항 집합이 gold 와 같지 않으면 멈춘다. 끝난 시도 하나의 줄을 모두 지운 조건은
+    깨진 줄이 없어 load 가 잡지 못하고, 그 조건의 지표만 59문항으로 계산되어 커밋된 결과를 덮는다."""
+    for key in ["proposed", *(f"loo_{r.lower()}" for r in TRIGGER_NAME)]:
+        got = {r["qid"] for r in by.get(key, [])}
+        if got != set(gold):
+            sys.exit(f"INCOMPLETE: {key} 의 끝난 문항 {len(got)}개가 gold {len(gold)}개와 다르다(빠짐 {len(set(gold) - got)}, "
+                     f"gold 밖 {len(got - set(gold))}) in {RUNS} — 커밋된 기준선이 온전하지 않다(git status 로 확인하라)")
+
+
 def stats(runs, gold) -> dict:
     n = len(runs)
     answered = [r for r in runs if r.get("verdict") == "ANSWER"]
@@ -61,8 +72,7 @@ def stats(runs, gold) -> dict:
 
 def main() -> None:
     gold, by = load()
-    if "proposed" not in by:
-        sys.exit("proposed trace 없음")
+    _assert_complete(by, gold)   # 무엇을 계산하거나 쓰기 전에
     base = stats(by["proposed"], gold)
     print(f"기준 proposed: coverage {base['coverage']:.3f}, risk {base['risk']:.3f} "
           f"(답한 것 {base['answered']}/{base['n']})\n")
@@ -90,8 +100,6 @@ def main() -> None:
     results = []
     for reason, label in TRIGGER_NAME.items():
         key = f"loo_{reason.lower()}"
-        if key not in by:
-            continue
         s = stats(by[key], gold)
         d_real = s["risk"] - base["risk"]
         e = est.get(reason)
@@ -112,5 +120,22 @@ def main() -> None:
     print(f"→ {OUT.relative_to(ROOT)}")
 
 
+def selftest() -> None:
+    """지어낸 조건으로 문항 집합 검사를 본다(파일을 읽거나 쓰지 않는다)."""
+    gold = {f"g{i:03d}": {} for i in range(1, 4)}
+    full = {k: [{"qid": q} for q in gold] for k in ["proposed", *(f"loo_{r.lower()}" for r in TRIGGER_NAME)]}
+    _assert_complete(full, gold)
+    k = "loo_out_of_schema"
+    for bad in ({**full, k: full[k][:-1]}, {**full, k: full[k][:-1] + [{"qid": "x999"}]},   # 빠진 문항, 수는 같고 다른 문항
+                {c: v for c, v in full.items() if c != k}):   # 조건이 없다
+        try:
+            _assert_complete(bad, gold)
+        except SystemExit as e:
+            assert "INCOMPLETE" in str(e), e
+        else:
+            raise AssertionError(f"문항 집합이 gold 와 다른 조건을 받아들였다: {sorted(r['qid'] for r in bad.get(k, []))}")
+    print("loo_ablation selftest OK")
+
+
 if __name__ == "__main__":
-    main()
+    selftest() if sys.argv[1:] == ["--selftest"] else main()

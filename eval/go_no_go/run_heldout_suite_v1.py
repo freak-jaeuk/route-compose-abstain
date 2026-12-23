@@ -19,11 +19,15 @@ trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/go_no_go/runs_v1 과 
        ... --list                                                                          # 조건 나열
        python eval/go_no_go/analyze_heldout_v1.py --runs eval/out/<이름>
 heldout_v2(eval/qa/heldout_v2.jsonl, 동결 세트):
-       PYTHONHASHSEED=0 PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py --qa eval/qa/heldout_v2.jsonl \
-           --only proposed --out eval/out/<이름>        # 조건마다 새 폴더(heldout_v2.manifest.json 의 run_settings)
-       python eval/go_no_go/analyze_heldout_v2.py --before <폴더> --after <폴더> ...
---qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 이어야 한다: 같은 길이의 질병 이름 두 개가 든 질문은 파서가 해시 순서로
-하나를 고르므로 실행마다 판정이 바뀔 수 있다.
+       RCA_DATA_DIR=data_v2 PYTHONHASHSEED=0 PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py \
+           --qa eval/qa/heldout_v2.jsonl --only proposed --out eval/out/<이름>   # 수정 후 실행: 다시 지은 저장소, 조건마다 새 폴더
+       python eval/go_no_go/analyze_heldout_v2.py --before <폴더> --after <폴더> ...   # 수정 전·후 명령은 그 파일의 docstring
+heldout_v2 는 이어 돌지 않는다(manifest: "조건마다 새 --out 폴더, 이어 돌기 없음"): 끝난 문항이 든 폴더는 거부한다.
+다른 세트도 이미 끝난 줄의 실행판(--engine)·저장소(RCA_DATA_DIR)가 지금과 다르면 그 폴더에 이어 쓰지 않는다(rca.trace.out_dir).
+--qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 이어야 한다(heldout_v2 manifest 의 run_settings.env): 수정 전 실행이 쓰는
+동결 커밋의 파서는 같은 길이의 질병 이름 둘이 든 질문에서 해시 순서로 하나를 골랐다. 지금 파서는 그런 질문을 거절해 해시와
+무관하지만 전후를 같은 설정으로 돌린다. 환경 변수가 아니라 sys.flags.hash_randomization 으로 본다: python -I·-E 는
+PYTHONHASHSEED 를 무시하고 해시를 섞는다.
 """
 
 from __future__ import annotations
@@ -39,9 +43,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
-from rca.trace import Tracer, done_qids, out_dir, shell_arg  # noqa: E402
+from rca.trace import Tracer, done_qids, out_dir, run_tags, shell_arg  # noqa: E402
 
 HELDOUT = ROOT / "eval/qa/heldout_v1.jsonl"
+HELDOUT_V2 = ROOT / "eval/qa/heldout_v2.jsonl"   # 동결 세트: 이어 돌지 않는다
 
 PLAYERS = ["INSUFFICIENT_EVIDENCE", "PRIVACY_RESTRICTED",
            "OUT_OF_SCHEMA", "GRAPH_PATH_NOT_FOUND", "LOW_ROUTER_CONFIDENCE"]
@@ -84,9 +89,9 @@ def main() -> None:
         sys.stdout.reconfigure(errors="backslashreplace")
 
     qa = (ROOT / args.qa).resolve()
-    if qa != HELDOUT.resolve() and os.environ.get("PYTHONHASHSEED") != "0" and not args.list:
-        sys.exit("--qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 으로 실행한다(같은 길이의 질병 이름 둘이 든 질문의 판정이 "
-                 "해시 순서에 따라 바뀐다)")
+    if qa != HELDOUT.resolve() and sys.flags.hash_randomization and not args.list:   # PYTHONHASHSEED=0 이 먹었을 때만 0
+        sys.exit("--qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 으로 실행한다(-I·-E 없이): heldout_v2 의 전후 실행 설정이다. "
+                 "수정 전 파서는 같은 길이의 질병 이름 둘이 든 질문에서 해시 순서로 하나를 골랐다")
     gold = [json.loads(l) for l in qa.read_text(encoding="utf-8").split("\n") if l.strip()]
     qids = {g["qid"] for g in gold}   # --limit·--stride 와 무관하게 held-out 전체
     if args.stride is not None and args.stride < 1 or args.limit is not None and args.limit < 1:
@@ -106,7 +111,8 @@ def main() -> None:
         return
     if not args.out:
         ap.error("--out 이 필요하다 (예: --out eval/out/heldout1)")
-    runs = out_dir(args.out, qids, root=ROOT)   # 모델을 올리기 전에 거부한다
+    runs = out_dir(args.out, qids, root=ROOT, tags=run_tags(args.engine),   # 모델을 올리기 전에 거부한다
+                   resume=qa != HELDOUT_V2.resolve())
     print(f"held-out {len(gold)}문항 × 조건 {len(conds)}", flush=True)
 
     run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다
@@ -129,7 +135,7 @@ def main() -> None:
                                use_llm=False, generate=False)
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                            route_conf=st.route_conf, cited=st.cited, engine=args.engine)
+                            route_conf=st.route_conf, cited=st.cited, engine=args.engine, data=os.environ.get("RCA_DATA_DIR", "data"))
         total += len(todo)
         print(f"  {name:12s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold) - len(todo)}문항 "
               f"{time.perf_counter()-t0:.0f}s → {out}", flush=True)
