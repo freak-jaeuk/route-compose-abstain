@@ -5,9 +5,10 @@ CLARIFY는 상태 모델에만 정의돼 있고 내보내는 코드 경로가 �
        SQL 경로, 하위 질문 분해 없음) → 경로마다 예산(deadline) 확인 → 도구 실행(켜진 실패 사유면 거절)
        → 근거 게이트 → (generate=True면) 답변 생성.
 거절 판정은 모두 답변 생성 전에 끝나고, 생성 뒤에는 거절하지 않는다(supported=false 도 confidence 0.1 인 ANSWER).
-모든 도구 호출은 tracer.step으로 계측된다. AbstainReason 으로 매핑되는 예외는 SQL 도구의 SqlError 뿐이고,
-그 밖의 예외(문서·그래프 검색, 답변 생성의 llm.LLMError 등)는 run_query 밖으로 전파된다. trace 에 ok=false 줄이
-남는 것은 tracer.step 블록 안에서 난 예외뿐이다.
+모든 도구 호출은 tracer.step으로 계측된다. AbstainReason 으로 매핑되는 예외는 SQL 도구의 SqlError 뿐이고
+(저장소를 읽지 못한 sqlite 오류도 SqlError 로 바뀐다), 문서·그래프 검색의 예외는 run_query 밖으로 전파된다.
+답변 생성의 LLM 오류와 형식이 틀린 응답은 근거 나열 답으로 대신하고 st.degraded 로 표시한다. trace 에 ok=false
+줄이 남는 것은 tracer.step 블록 안에서 난 예외뿐이다.
 
 계획형(planned) 오케스트레이션이다. 켜진 관문에서 예산 초과·근거 부족·범위 밖은 답이 아니라 거절이다
 (꺼진 관문은 질의를 다음 단계로 넘긴다).
@@ -153,11 +154,19 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
 
 
 def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
-    """근거로 답변 생성 + 자기 신뢰도. LLM 없으면 근거를 요약 나열."""
+    """근거로 답변 생성 + 자기 신뢰도. LLM 에 닿지 못하거나 형식이 틀린 응답(answer 가 문자열이 아님, confidence 가
+    0~1 의 수가 아님 등)을 받으면 근거를 요약 나열하고, 그 답을 trace(kind='fallback' 줄)와 st.degraded 에 표시한다."""
     ev = "\n".join(f"[{e['source_type']}] {e.get('article_no','') or e['source_id']}: {e['text'][:300]}"
                    for e in st.evidence)
-    if not llm.ping():
+
+    def fallback(why: str) -> tuple[str, float]:
+        with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="fallback") as rec:
+            rec["output"] = {"degraded": True, "why": why}
+        st.degraded = True
         return f"근거:\n{ev[:600]}", 0.5
+
+    if not llm.ping():
+        return fallback("LLM 서버에 닿지 않는다")
     msgs = [
         {"role": "system", "content":
          "너는 한국 감염병 공공데이터 도우미다. 주어진 근거만으로 한국어로 간결히 답하라. "
@@ -166,11 +175,23 @@ def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
          'JSON만 출력: {"answer":"...","supported":true/false,"confidence":0~1}'},
         {"role": "user", "content": f"질문: {st.question}\n\n근거:\n{ev}"},
     ]
-    with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="llm") as rec:
-        res = llm.chat_json(msgs, max_tokens=800)
-        rec["tokens_in"], rec["tokens_out"] = res["tokens_in"], res["tokens_out"]
-    j = res["json"]
-    return j.get("answer", ""), (float(j.get("confidence", 0.5)) if j.get("supported", True) else 0.1)
+    try:
+        with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="llm") as rec:
+            res = llm.chat_json(msgs, max_tokens=800)
+            rec["tokens_in"], rec["tokens_out"] = res["tokens_in"], res["tokens_out"]
+            rec["model"] = res.get("model")
+            j = res["json"]
+            answer, sup = j.get("answer"), j.get("supported", True)
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError(f"answer 가 비었거나 문자열이 아니다: {str(answer)[:60]}")
+            if not isinstance(sup, bool):   # 문자열 'false' 를 참으로 읽지 않는다
+                sup = str(sup).strip().lower() == "true"
+            conf = float(j.get("confidence", 0.5)) if sup else 0.1
+            if not 0.0 <= conf <= 1.0:   # NaN 도 여기서 걸린다
+                raise ValueError(f"confidence 가 0~1 이 아니다: {conf}")
+    except (llm.LLMError, ValueError, TypeError) as e:
+        return fallback(f"{type(e).__name__}: {e}")
+    return answer, conf
 
 
 def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
@@ -221,6 +242,8 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
         rec["kind"] = "llm" if r["via"] == "llm" else r["via"]
         rec["output"] = {"route": r["route"], "conf": r["conf"], "via": r["via"]}
         rec["tokens_in"], rec["tokens_out"] = r["tokens_in"], r["tokens_out"]
+        if r["via"] == "llm":   # 실제로 돈 모델(응답이 밝힌 이름). 규칙 라우터 줄에는 넣지 않는다
+            rec["model"] = r.get("model")
     st.route_pred, st.route_conf = r["route"], r["conf"]
 
     if st.route_pred == "ABSTAIN":

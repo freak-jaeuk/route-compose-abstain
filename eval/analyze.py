@@ -95,7 +95,7 @@ def main(runs_dir: str | None = None) -> None:
                  "평가 trace(eval/runs)의 지표는 python eval/analyze_eval.py")
     _selfcheck()
     gold = {}
-    for line in (ROOT / "eval/qa/demo_gold.jsonl").read_text(encoding="utf-8").splitlines():
+    for line in (ROOT / "eval/qa/demo_gold.jsonl").read_text(encoding="utf-8").split("\n"):
         if line.strip():
             g = json.loads(line)
             gold[g["qid"]] = g

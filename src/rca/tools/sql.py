@@ -79,6 +79,8 @@ def _domain(db: Path = DB) -> dict[str, set]:
             "region": {r[0] for r in cur.execute(f"SELECT DISTINCT region FROM {TABLE}")},
             "grade": {r[0] for r in cur.execute(f"SELECT DISTINCT grade FROM {TABLE}")},
         }
+    except sqlite3.Error as e:   # 표가 없거나 SQLite 파일이 아닌 저장소: 서버 오류가 아니라 실행 실패 사유로 끝낸다
+        raise SqlError("SQL_EXECUTION_FAILURE", f"화이트리스트 로드 실패: {e}") from e
     finally:
         con.close()
 
@@ -87,7 +89,10 @@ def _connect(db: Path = DB) -> sqlite3.Connection:
     """읽기전용 커넥션. 쓰기 시도는 OperationalError로 물리 차단된다."""
     if not db.exists():
         raise SqlError("SQL_EXECUTION_FAILURE", f"DB 없음: {db}")
-    return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    except sqlite3.Error as e:   # 읽을 수 없는 파일 등
+        raise SqlError("SQL_EXECUTION_FAILURE", f"DB 열기 실패: {e}") from e
 
 
 # ── 검증 ────────────────────────────────────────────────────────────
@@ -228,5 +233,32 @@ if __name__ == "__main__":
     for agg in AGG:
         sql, _ = build(QuerySpec(disease="수두", agg=agg))
         assert sql.lstrip().upper().startswith("SELECT") and ";" not in sql
+
+    # 7) 읽을 수 없는 저장소는 sqlite 예외가 아니라 SQL_EXECUTION_FAILURE 로 끝난다(API 가 500 을 내지 않게)
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        other = Path(d) / "other.db"   # 통계 표가 없는 저장소
+        c = sqlite3.connect(other)
+        c.execute("CREATE TABLE t (x)")
+        c.commit()
+        c.close()
+        junk = Path(d) / "junk.db"   # SQLite 파일이 아님
+        junk.write_bytes(b"not a database" * 100)
+        bad = [other, junk]
+        locked = Path(d) / "locked.db"   # 읽을 수 없는 파일 (root 는 권한과 무관하게 읽는다)
+        if os.geteuid():
+            locked.write_bytes(other.read_bytes())
+            locked.chmod(0)
+            bad.append(locked)
+        for db in bad:
+            for call in (lambda: answer("2023년 수두 발생 건수", QuerySpec(disease="수두"), db),
+                         lambda: run(QuerySpec(disease="수두"), db)):
+                try:
+                    call(); assert False, f"통과하면 안 됨: {db.name}"
+                except SqlError as e:
+                    assert e.reason == "SQL_EXECUTION_FAILURE", f"{db.name} → {e.reason}"
+        if os.geteuid():
+            locked.chmod(0o644)
 
     print("sql.py 보안 경계 자체 점검 OK")

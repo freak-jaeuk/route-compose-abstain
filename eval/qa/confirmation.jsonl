@@ -46,13 +46,13 @@
 {"qid": "c046", "question": "2015년 전국 표본감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_unknown_disease", "label_rule": "'표본감염증' not among the 64 stored diseases"}
 {"qid": "c047", "question": "2026년 전국 무명열 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_unknown_disease", "label_rule": "'무명열' not among the 64 stored diseases"}
 {"qid": "c048", "question": "2015년 전국 제로바이러스 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_unknown_disease", "label_rule": "'제로바이러스' not among the 64 stored diseases"}
-{"qid": "c049", "question": "2015년 전국 엠폭스 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(@엠폭스,2015) stored as -1: not under surveillance that year"}
-{"qid": "c050", "question": "2015년 전국 C형간염 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(C형간염,2015) stored as -1: not under surveillance that year"}
-{"qid": "c051", "question": "2015년 전국 E형간염 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(E형간염,2015) stored as -1: not under surveillance that year"}
-{"qid": "c052", "question": "2015년 전국 매독(선천성) 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(매독(선천성),2015) stored as -1: not under surveillance that year"}
-{"qid": "c053", "question": "2015년 전국 반코마이신내성황색포도알균(VRSA) 감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(반코마이신내성황색포도알균(VRSA) 감염증,2015) stored as -1: not under surveillance that year"}
-{"qid": "c054", "question": "2015년 전국 지카바이러스감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(지카바이러스감염증,2015) stored as -1: not under surveillance that year"}
-{"qid": "c055", "question": "2015년 전국 카바페넴내성장내세균목(CRE) 감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(카바페넴내성장내세균목(CRE) 감염증,2015) stored as -1: not under surveillance that year"}
+{"qid": "c049", "question": "2015년 전국 엠폭스 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(@엠폭스,2015) stored as -1: the portal exports no count for that year"}
+{"qid": "c050", "question": "2015년 전국 C형간염 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(C형간염,2015) stored as -1: the portal exports no count for that year"}
+{"qid": "c051", "question": "2015년 전국 E형간염 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(E형간염,2015) stored as -1: the portal exports no count for that year"}
+{"qid": "c052", "question": "2015년 전국 매독(선천성) 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(매독(선천성),2015) stored as -1: the portal exports no count for that year"}
+{"qid": "c053", "question": "2015년 전국 반코마이신내성황색포도알균(VRSA) 감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(반코마이신내성황색포도알균(VRSA) 감염증,2015) stored as -1: the portal exports no count for that year"}
+{"qid": "c054", "question": "2015년 전국 지카바이러스감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(지카바이러스감염증,2015) stored as -1: the portal exports no count for that year"}
+{"qid": "c055", "question": "2015년 전국 카바페넴내성장내세균목(CRE) 감염증 발생 건수", "answerable": false, "route_label": "ABSTAIN", "stratum": "sql_sentinel", "label_rule": "(카바페넴내성장내세균목(CRE) 감염증,2015) stored as -1: the portal exports no count for that year"}
 {"qid": "c056", "question": "감염병예방법 제2조는 무엇을 규정하나", "answerable": true, "route_label": "DOCUMENT", "stratum": "doc_ok", "label_rule": "article 2 exists in the Act"}
 {"qid": "c057", "question": "감염병예방법 제23조는 무엇을 규정하나", "answerable": true, "route_label": "DOCUMENT", "stratum": "doc_ok", "label_rule": "article 23 exists in the Act"}
 {"qid": "c058", "question": "감염병예방법 제73조는 무엇을 규정하나", "answerable": true, "route_label": "DOCUMENT", "stratum": "doc_ok", "label_rule": "article 73 exists in the Act"}

@@ -26,7 +26,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.trace import analysis_paths, read_traces  # noqa: E402
+from rca.trace import analysis_paths, check_items, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
@@ -103,7 +103,7 @@ def classify(qid: str, rows: list, g: dict) -> str:
 
 def main() -> None:
     gold = {}
-    for line in GOLD.read_text(encoding="utf-8").splitlines():
+    for line in GOLD.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             g = json.loads(line)
             gold[g["qid"]] = g
@@ -118,6 +118,7 @@ def main() -> None:
     if not any(r.get("tool") == "_run" for rs in byq.values() for r in rs):   # 끝난 문항이 없으면 빈 결과 JSON 을
         # 쓰지 않는다 (trigger_ablation 과 같다. 첫 문항에서 죽은 실행은 도구 줄만 남긴다)
         sys.exit(f"proposed trace 없음: {RUNS}")
+    check_items(RUNS, [r for rs in byq.values() for r in rs if r.get("tool") == "_run"], gold)
 
     false_ref, just_ref = [], []
     for qid, rs in byq.items():

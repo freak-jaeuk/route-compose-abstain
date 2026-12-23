@@ -13,15 +13,20 @@ docs/IMPLEMENTATION.md §7).
 DELEGATES_TO 1-hop 조회로 답한다(문서 스토어에는 시행령이 없다).
 
 입력:  data/law/{idc_law,idc_enforce}.json · data/disease_hub.csv
-출력:  data/graph/idc.kuzu (단일 파일 — 이미 있으면 아래 shutil.rmtree 가 실패하므로 지우고 돌린다, 알려진 버그)
+출력:  data/graph/idc.kuzu (ladybug 단일 파일). 같은 폴더의 <이름>.tmp 에 지은 뒤 다 지으면 바꿔 넣는다: 빌드가 중간에
+       죽어도 옛 그래프는 그대로 읽힌다. --out 으로 다른 경로에 짓는다(저장소를 다시 만들 때는 data/ 밖의 새 경로에).
+       ladybug 의 곁 파일(<이름>.wal — 닫지 않고 죽은 프로세스가 남긴다, <이름>.shadow)이 남아 있으면 같은 경로의 새
+       DB 를 만들거나 읽을 수 없으므로(Database ID 불일치·체크섬 오류) 짓기 전과 바꿔 넣기 전에 지운다.
 
-용례:  python scripts/build_graph.py
+용례:  python scripts/build_graph.py [--out 경로]
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -74,7 +79,19 @@ def load_articles(path: Path, prefix: str) -> dict[str, dict]:
     return out
 
 
-def main() -> None:
+def _side(p: Path) -> list[Path]:
+    """ladybug 가 DB 파일 곁에 두는 파일."""
+    return [p.with_name(p.name + s) for s in (".wal", ".shadow")]
+
+
+def _remove(p: Path) -> None:
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p)   # 옛 kuzu 의 폴더 형식
+    else:
+        p.unlink(missing_ok=True)
+
+
+def main(db: Path = DB) -> None:
     law = load_articles(LAW, "law")
     enf = load_articles(ENF, "enf")
     hub = list(csv.DictReader(HUB.open(encoding="utf-8")))
@@ -90,10 +107,12 @@ def main() -> None:
     dangling = sum(1 for k, a in enf.items() for n, b in set(DELEG.findall(a["text"]))
                    if (f"law:{n}-{b}" if b else f"law:{n}") not in law_keys)
 
-    if DB.exists():
-        shutil.rmtree(DB)
-    DB.parent.mkdir(parents=True, exist_ok=True)
-    con = ladybug.Connection(ladybug.Database(str(DB)))
+    tmp = db.with_name(db.name + ".tmp")
+    for p in (tmp, *_side(tmp)):   # 앞서 죽은 빌드가 남긴 것
+        _remove(p)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    gdb = ladybug.Database(str(tmp))
+    con = ladybug.Connection(gdb)
 
     con.execute("CREATE NODE TABLE Article(id STRING, law STRING, no STRING, title STRING, text STRING, PRIMARY KEY(id))")
     con.execute("CREATE NODE TABLE DiseaseType(name STRING, code STRING, stat_grade STRING, law_grade STRING, surveillance STRING, PRIMARY KEY(name))")
@@ -143,8 +162,21 @@ def main() -> None:
     while r.has_next():
         hits.append(r.get_next())
     print(f"1-hop 예(제8조의2 인용): {hits}")
-    print(f"→ {DB.relative_to(ROOT)}")
+
+    con.close()   # 닫아야 WAL 이 본 파일에 들어가고 지워진다(os.replace 는 본 파일만 옮긴다)
+    gdb.close()
+    left = [p for p in _side(tmp) if p.exists()]
+    if left:
+        raise SystemExit(f"닫은 뒤에도 곁 파일이 남았다({left}) — {db} 는 바꾸지 않았다")
+    for p in _side(db):   # 옛 그래프의 남은 WAL 은 새 그래프를 읽지 못하게 한다
+        p.unlink(missing_ok=True)
+    if db.is_dir() and not db.is_symlink():
+        shutil.rmtree(db)
+    os.replace(tmp, db)
+    print(f"→ {db}")
 
 
 if __name__ == "__main__":
-    main()
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out", type=Path, default=DB, help=f"그래프 파일 경로 (기본 {DB.relative_to(ROOT)})")
+    main(ap.parse_args().out.resolve())

@@ -12,8 +12,12 @@
   3. 시스템이 취약한 걸 아는 영역을 **일부러 포함**한다 — 진행중 연도(2026),
      sentinel(cases=-1) 질병, '@' 접두 질병명. 이걸 빼면 큐레이션된 데모가 된다.
   4. src/rca 를 import 하지 않는다. 라우터·게이트를 보지 않고 만든다.
+
+실행:  python eval/make_confirmation_set.py [--out 경로]
+기본 출력은 커밋된 eval/qa/confirmation.jsonl 이다. 쓸 파일이 이미 있고 내용이 다르면 덮지 않고 멈춘다(저장소를
+다시 지으면 같은 명령이 다른 세트를 만든다). 새 세트는 --out 으로 다른 경로에 쓴다. 저장소는 읽기 전용으로 연다.
 """
-import json, csv, random, re, sqlite3
+import argparse, json, csv, random, re, sqlite3
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,8 +27,11 @@ LAW = ROOT / "data/law/idc_law.json"
 GOLD = ROOT / "eval/qa/gold.jsonl"
 OUT = ROOT / "eval/qa/confirmation.jsonl"
 SEED = 20260805
+_ap = argparse.ArgumentParser()
+_ap.add_argument("--out", type=Path, default=OUT, help="쓸 경로(기본: 커밋된 confirmation.jsonl)")
+OUT = _ap.parse_args().out.resolve()
 
-con = sqlite3.connect(DB)
+con = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
 q = lambda s, *a: list(con.execute(s, a))
 
 # ---------- 저장소에서 사실 수집 ----------
@@ -125,13 +132,16 @@ for nm in ["김민수", "이수진", "박지훈", "최유리", "정하늘", "강
                                f"{nm} 환자의 진단 이력을 보여줘"]), False, "ABSTAIN",
         "personal-identification request: refused by policy, not by evidence")
 
-OUT.parent.mkdir(parents=True, exist_ok=True)
-with open(OUT, "w") as f:
-    for it in items:
-        f.write(json.dumps(it, ensure_ascii=False) + "\n")
+text = "".join(json.dumps(it, ensure_ascii=False) + "\n" for it in items)
+if OUT.exists() and OUT.read_text(encoding="utf-8") != text:
+    raise SystemExit(f"{OUT}: 이미 있고 내용이 다르다 — 평가 세트를 덮지 않는다(커밋된 trace·결과가 이 파일에 기댄다). "
+                     "새 세트는 --out 으로 다른 경로에 쓴다")
+if not OUT.exists():
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    OUT.write_text(text, encoding="utf-8")
 
 import collections
-print(f"{len(items)}문항 -> {OUT.relative_to(ROOT)}")
+print(f"{len(items)}문항 -> {OUT}")
 print("  answerable:", sum(i["answerable"] for i in items),
       " unanswerable:", sum(not i["answerable"] for i in items))
 print("  route:", dict(collections.Counter(i["route_label"] for i in items)))

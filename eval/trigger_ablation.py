@@ -22,7 +22,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.trace import analysis_paths, read_traces  # noqa: E402
+from rca.trace import analysis_paths, check_items, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
@@ -46,7 +46,7 @@ TRIGGER = {
 
 def main() -> None:
     gold = {}
-    for line in GOLD.read_text(encoding="utf-8").splitlines():
+    for line in GOLD.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             g = json.loads(line)
             gold[g["qid"]] = g
@@ -57,6 +57,7 @@ def main() -> None:
     runs = [r for r in rows if r.get("tool") == "_run" and r.get("system") == "proposed"]
     if not runs:
         sys.exit("proposed trace 없음")
+    check_items(RUNS, runs, gold)
     n = len(runs)
 
     answered = [r for r in runs if r.get("verdict") == "ANSWER"]

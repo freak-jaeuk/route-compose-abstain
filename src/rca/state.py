@@ -96,6 +96,8 @@ class RunState(BaseModel):
     answer_confidence: float | None = None
     # 최종 답변이 실제로 인용한 근거. 검색된 전체 evidence 와 구분해야 citation precision 계산 가능.
     cited: list[str] = Field(default_factory=list)
+    # 답변 생성 LLM 에 닿지 못했거나 형식이 틀린 응답을 받아 근거 나열로 대신한 답
+    degraded: bool = False
 
 
 if __name__ == "__main__":

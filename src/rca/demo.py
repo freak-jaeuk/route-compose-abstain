@@ -209,7 +209,7 @@ SYSTEMS = [
 
 
 def main() -> None:
-    gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()]
+    gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()]
     runs = Path(tempfile.mkdtemp(prefix="rca-demo-"))
     for cfg in SYSTEMS:
         out = runs / f"{cfg['name']}.jsonl"

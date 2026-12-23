@@ -7,7 +7,8 @@
 여러 실험 조건을 병렬 실행할 때는 조건별로 파일을 분리한다 (`<--out 폴더>/<system>.jsonl`).
 평가 러너의 출력 폴더는 `out_dir()` 로 정한다: 커밋된 trace(기준선)는 읽기 전용이다.
 같은 파일에 여러 프로세스가 붙는 경우는 지원하지 않는다 — 락도 fsync도 두지 않는 대신
-분석 단계에서 `qid` 수가 gold 문항 수와 일치하는지 확인해 누락 실행을 잡는다.
+읽는 쪽(read_traces)이 끝난 시도(verdict 가 있는 `_run` 줄로 끝난 줄들)만 돌려주고, 같은 문항이 두 번 끝났으면 멈추며,
+분석 단계에서 끝난 qid 가 문항 세트와 같은지 확인해 누락 실행을 잡는다.
 """
 
 from __future__ import annotations
@@ -30,6 +31,13 @@ class Tracer:
     def __init__(self, path: str | Path, **run_fields):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self.path.is_file() and self.path.stat().st_size:   # 죽은 프로세스가 쓰다 만 마지막 줄은 닫는다: 이어 쓴 줄이
+            with self.path.open("rb") as f:                     # 그 조각에 붙으면 그 줄까지 깨진다
+                f.seek(-1, os.SEEK_END)
+                cut = f.read(1) != b"\n"
+            if cut:   # 덧붙이기 모드로 쓴다: 같은 파일에 다른 Tracer 가 쓰는 중이어도 최악은 빈 줄 하나다
+                with self.path.open("ab") as f:
+                    f.write(b"\n")
         self.run_fields = run_fields
         self._qid: str | None = None
         self._step = 0
@@ -84,7 +92,7 @@ class Tracer:
         t0 = time.perf_counter()
         try:
             yield rec
-        except Exception as e:  # noqa: BLE001 - 실패도 실험 데이터다
+        except BaseException as e:  # noqa: BLE001 - 실패도 실험 데이터다(Ctrl-C 로 끊긴 호출도 ok 가 아니다)
             rec["ok"] = False
             rec["error"] = f"{type(e).__name__}: {e}"
             raise
@@ -98,25 +106,85 @@ def read_traces(path: str | Path) -> tuple[list[dict], list[str]]:
     러너는 --out 폴더 바로 아래에 조건별 파일을 쓰므로 폴더 하나가 실행 하나이고, 하위 폴더까지 읽으면 그 안에 둔
     다른 실행이 분석에 섞인다.
 
-    반환 `(rows, corrupt)`. 프로세스가 죽어 잘린 마지막 줄 하나 때문에
-    전체 분석이 막히지 않도록 깨진 줄은 격리해 함께 돌려준다 (조용히 버리지 않는다). 없는 경로면 멈춘다(SystemExit).
+    반환 `(rows, corrupt)`. rows 에는 끝난 시도의 줄만 든다. 시도 = Tracer.query 한 번이 쓴 줄들(같은 qid, step 이
+    늘다가 `_run` 줄로 끝난다)이고, verdict 가 있는 `_run` 줄로 끝나야 끝난 시도다. 깨진 줄(JSON·UTF-8 이 아닌 줄 —
+    프로세스가 쓰다 죽은 줄), 예외·Ctrl-C 로 끝난 시도(verdict 없는 `_run`), 죽은 프로세스가 남긴 시도(`_run` 줄
+    없음)는 rows 에 넣지 않고 이유를 corrupt 에 적는다(조용히 버리지 않는다). 러너는 그 문항을 이어 돌 때 다시 돈다
+    (done_qids). 같은 (system, qid) 의 끝난 시도가 둘이면(두 실행이 한 파일이나 한 폴더에 섞였다) 어느 쪽도 고를 수
+    없으니 멈춘다(SystemExit). 없는 경로와 읽을 수 없는 파일도 멈춘다.
     """
     p = Path(path)
     if not p.exists():   # 분석 스크립트에 준 폴더 이름이 틀렸거나 아직 돌리지 않은 경우: traceback 대신 이유를 말한다
         raise SystemExit(f"{p}: 없는 경로다 — 읽을 trace 폴더(또는 파일)를 준다")
-    files = sorted(f for f in p.glob("*.jsonl") if f.is_file()) if p.is_dir() else [p]
     rows: list[dict] = []
     corrupt: list[str] = []
-    for f in files:
-        with f.open(encoding="utf-8") as fh:
+    done: dict = {}   # (system, qid) → 끝난 시도의 `_run` 줄 위치
+    for f in _trace_files(p):
+        open_: dict = {}   # (system, qid) → `_run` 줄이 아직 오지 않은 시도의 줄들(데모 서버는 질의를 겹쳐 쓴다)
+        try:
+            fh = f.open("rb")   # 줄은 b"\n" 에서만 자른다(JSON 문자열 안의 U+2028 등은 줄바꿈이 아니다)
+        except OSError as e:
+            raise SystemExit(f"{f}: 읽지 못했다 — {e}")
+        with fh:
             for lineno, line in enumerate(fh, 1):
                 if not line.strip():
                     continue
                 try:
-                    rows.append(json.loads(line))
-                except json.JSONDecodeError as e:
+                    row = json.loads(line)
+                except ValueError as e:   # JSON 이 아니거나 UTF-8 이 아닌 줄(쓰다 잘린 줄)
                     corrupt.append(f"{f}:{lineno}: {e}")
+                    continue
+                if not isinstance(row, dict):
+                    corrupt.append(f"{f}:{lineno}: 객체가 아닌 줄")
+                    continue
+                key = (row.get("system"), row.get("qid"))
+                attempt = open_.setdefault(key, [])
+                if attempt and not row.get("step", 0) > attempt[-1].get("step", 0):   # step 이 1부터 다시 셌다
+                    corrupt.append(f"{f}:{lineno}: qid {key[1]} 의 앞 시도가 `_run` 줄 없이 끊겼다(죽은 프로세스) "
+                                   f"— 줄 {len(attempt)}개를 뺀다")
+                    attempt.clear()
+                attempt.append(row)
+                if row.get("tool") != "_run":
+                    continue
+                del open_[key]
+                if "verdict" not in row:
+                    corrupt.append(f"{f}:{lineno}: qid {key[1]} 의 시도가 verdict 없이 끝났다(예외·Ctrl-C) "
+                                   f"— 줄 {len(attempt)}개를 뺀다")
+                    continue
+                if key in done:
+                    raise SystemExit(f"{f}:{lineno}: {key[0]} 의 {key[1]} 이 {done[key]} 에서도 끝났다 — 두 실행이 "
+                                     "섞였다(한 파일에 둘이 붙었거나 같은 조건의 trace 가 다른 파일에도 있다)")
+                done[key] = f"{f}:{lineno}"
+                rows += attempt
+        corrupt += [f"{f}: qid {k[1]} 의 시도가 `_run` 줄 없이 끝났다(죽은 프로세스이거나 아직 도는 실행) "
+                    f"— 줄 {len(a)}개를 뺀다" for k, a in open_.items()]
     return rows, corrupt
+
+
+def _trace_files(p: Path) -> list[Path]:
+    """read_traces 가 읽는 파일: 폴더면 바로 아래의 *.jsonl 보통 파일, 파일이면 그것."""
+    return sorted(f for f in p.glob("*.jsonl") if f.is_file()) if p.is_dir() else [p]
+
+
+def _qids(f: Path) -> set:
+    """f 의 읽을 수 있는 모든 줄의 qid — 끝나지 않은 시도의 줄도 든다. 읽지 못하면 멈춘다."""
+    try:
+        lines = f.read_bytes().split(b"\n")   # splitlines 는 JSON 문자열 안의 U+2028 등에서도 자른다
+    except OSError as e:
+        raise SystemExit(f"{f}: 읽지 못해 어느 문항의 trace 인지 확인할 수 없다 — {e}")
+    seen = set()
+    for line in lines:
+        try:
+            seen.add(json.loads(line).get("qid"))
+        except (ValueError, AttributeError, TypeError):   # 빈 줄·잘린 줄(UTF-8 이 아닌 조각도)·객체가 아닌 줄은 따지지 않는다
+            pass
+    return seen - {None}
+
+
+def all_qids(path: str | Path) -> set:
+    """read_traces 가 읽는 파일들의 모든 줄의 qid. 문항 세트 검사는 이것으로 한다: read_traces 의 rows 는 끝난 시도만
+    담으므로 다른 문항 세트가 남긴 끝나지 않은 줄을 보지 못한다."""
+    return set().union(*map(_qids, _trace_files(Path(path))))
 
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -333,26 +401,27 @@ def out_dir(path: str | Path, qids, make: bool = True, *, root: Path) -> Path:
     """평가 러너가 새 trace 를 쓸 폴더. check_out 을 통과해야 하고, 폴더 바로 아래 trace(*.jsonl — read_traces 가
     읽는 파일)의 qid 가 모두 이 러너의 문항(qids)이어야 한다: 문항 세트가 다른 러너가 같은 폴더를 쓰면, 조건 이름이
     겹치는 파일(proposed.jsonl 등)에는 두 세트가 섞이고 그 폴더를 읽는 분석에도 섞인다. 도구 줄만 남은 중단 실행도
-    센다. make=False(--dry)면 폴더를 만들지 않는다. root 는 check_out 과 같다.
+    센다. 같은 문항이 두 번 끝난 trace(두 실행이 섞였다)도 여기서 멈춘다(read_traces) — 러너는 이어 돌 문항을 모델을
+    올린 뒤에 고르므로 그때 멈추면 모델 로드가 헛된다. 이름이 .jsonl 로 끝나는 --out(파일 경로를 준 경우)과 바로 아래에
+    <조건>.jsonl 이름의 폴더가 든 폴더는 거부한다: 러너가 그 이름의 파일을 이어 쓰려다 모델을 올린 뒤에 멈춘다.
+    make=False(--dry)면 폴더를 만들지 않는다. root 는 check_out 과 같다.
     """
+    if Path(path).suffix == ".jsonl":
+        raise SystemExit(f"{path}: --out 은 폴더다 — 러너가 그 안에 <조건>.jsonl 파일을 쓴다. 이름이 .jsonl 로 끝나지 "
+                         "않는 폴더를 준다")
     p = check_out(path, root=root)
     qids = set(qids)
-    for f in sorted(f for f in p.glob("*.jsonl") if f.is_file()) if p.is_dir() else []:
-        try:
-            lines = f.read_text(encoding="utf-8").split("\n")   # splitlines 는 JSON 문자열 안의 U+2028 등에서도 자른다
-        except (OSError, UnicodeDecodeError) as e:
-            raise SystemExit(f"{f}: 읽지 못해 어느 문항의 trace 인지 확인할 수 없다 — {e}")
-        seen = set()
-        for line in lines:
-            try:
-                seen.add(json.loads(line).get("qid"))
-            except (json.JSONDecodeError, AttributeError, TypeError):   # 빈 줄·잘린 줄·객체가 아닌 줄은 따지지 않는다
-                pass
-        extra = seen - qids - {None}
+    for f in sorted(p.glob("*.jsonl")) if p.is_dir() else []:
+        if not f.is_file():   # 러너가 이 이름의 조건 파일을 이어 쓰려다 모델을 올린 뒤에 멈춘다
+            raise SystemExit(f"{f}: 파일이 아니다 — 러너는 폴더 바로 아래 <조건>.jsonl 파일에 trace 를 쓴다. "
+                             "그 이름을 바꾸거나 다른 --out 을 쓴다")
+        extra = _qids(f) - qids
         if extra:
             raise SystemExit(f"{f}: 이 러너의 문항이 아닌 qid {len(extra)}개가 있다"
                              f"(예: {', '.join(map(str, sorted(extra, key=str)[:3]))}) "
                              "— 문항 세트가 다른 러너가 쓴 폴더다. 러너마다 --out 폴더를 나눠 쓴다")
+    if p.is_dir():
+        read_traces(p)   # 두 실행이 섞였으면 여기서 멈춘다
     if make:
         p.mkdir(parents=True, exist_ok=True)
     return p
@@ -371,13 +440,25 @@ def shell_arg(path: str | Path) -> str:
     return shlex.quote(s)
 
 
+def check_items(path: str | Path, runs: list[dict], items) -> None:
+    """분석 전에 멈출 때: path(read_traces 에 준 폴더나 파일)의 어느 줄에든 이 문항 세트(items)에 없는 qid 가 있거나
+    (끝나지 않은 시도의 줄도 본다, all_qids), 한 조건의 끝난 `_run` 줄(runs)이 문항마다 있지 않을 때. 다른 세트의
+    줄이나 부분 실행으로 계산한 수치는 그럴듯해 보여도 틀린다."""
+    other = sorted(all_qids(path) - set(items), key=str)
+    if other:
+        raise SystemExit(f"{path}: 이 문항 세트에 없는 qid {len(other)}개가 있다(예: {', '.join(map(str, other[:3]))}) "
+                         "— 다른 문항 세트의 trace 다")
+    if {r.get("qid") for r in runs} != set(items):
+        raise SystemExit(f"INCOMPLETE: {len(runs)}/{len(set(items))} 문항만 끝났다 — {path}. 직접 돌린 --out 폴더면 "
+                         "같은 --out 으로 러너를 다시 돌려 채운다")
+
+
 def done_qids(path: Path) -> set:
-    """path 에서 `_run` 줄이 있는 qid — 이어 돌 때 건너뛴다. 예외로 끝난 문항도 verdict 없는 `_run` 줄을
-    남겨 여기 든다(알려진 버그, docs/IMPLEMENTATION.md §7)."""
+    """path 에서 끝난 시도(verdict 가 있는 `_run` 줄)가 있는 qid — 이어 돌 때 건너뛴다. 예외·Ctrl-C 로 끝났거나
+    죽은 프로세스가 남긴 문항, `_run` 줄이 쓰다 잘린 문항은 다시 돈다(read_traces 가 그 시도를 뺀다)."""
     if not path.exists():
         return set()
-    return {json.loads(l)["qid"] for l in path.read_text(encoding="utf-8").split("\n")
-            if l.strip() and '"_run"' in l}
+    return {r["qid"] for r in read_traces(path)[0] if r.get("tool") == "_run"}
 
 
 def analysis_paths(arg: str | None, base: str, base_out: str, *, root: Path) -> tuple[Path, Path]:
@@ -453,6 +534,91 @@ if __name__ == "__main__":
         else:
             raise AssertionError("없는 경로를 빈 trace 로 읽었다")
 
+        skipped = []   # 이 기계에서 할 수 없어 건너뛴 시험 — OK 줄에 함께 적는다
+        # 이어 돌기: 예외·Ctrl-C 로 끝난 문항(verdict 없는 `_run`), 죽은 프로세스가 남긴 문항(도구 줄만), `_run` 줄이 쓰다
+        # 잘린 문항은 끝난 것이 아니라 다시 돈다. 다시 돈 뒤에는 끝난 시도의 줄만 읽히고, 잘린 줄은 다음 Tracer 가 닫는다
+        res = Path(d) / "resume" / "proposed.jsonl"
+        tr2 = Tracer(res, system="proposed")
+        for exc in (RuntimeError("boom"), KeyboardInterrupt()):
+            try:
+                with tr2.query("q1"):
+                    with tr2.step("route", {}):
+                        raise exc
+            except (RuntimeError, KeyboardInterrupt):
+                pass
+        assert json.loads(res.read_text(encoding="utf-8").split("\n")[2])["ok"] is False, "Ctrl-C 로 끊긴 호출을 ok 로 적었다"
+        with res.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"system": "proposed", "qid": "q2", "step": 1, "tool": "route"}) + "\n")
+            f.write('{"system": "proposed", "qid": "q3", "step": 1, "tool": "_run", "verd')
+        assert done_qids(res) == set(), "끝나지 않은 문항을 끝난 것으로 셌다"
+        tr2 = Tracer(res, system="proposed")
+        for q in ("q1", "q2", "q3"):
+            with tr2.query(q) as s:
+                with tr2.step("route", {}):
+                    pass
+                s.update(verdict="ANSWER")
+        assert done_qids(res) == {"q1", "q2", "q3"}
+        rows3, corrupt3 = read_traces(res)
+        assert [(r["qid"], r["step"]) for r in rows3] == [("q1", 1), ("q1", 2), ("q2", 1), ("q2", 2), ("q3", 1), ("q3", 2)], rows3
+        assert len(corrupt3) == 4, corrupt3   # 예외·Ctrl-C 로 끝난 시도 둘, 죽은 시도 하나, 잘린 줄 하나
+        with res.open("a", encoding="utf-8") as f:   # 같은 문항이 두 번 끝나면(두 실행이 섞였다) 고를 수 없으니 멈춘다
+            f.write(json.dumps({"system": "proposed", "qid": "q1", "step": 1, "tool": "_run", "verdict": "ABSTAIN"}) + "\n")
+        try:
+            read_traces(res)
+        except SystemExit as e:
+            assert "두 실행이 섞였다" in str(e), e
+        else:
+            raise AssertionError("같은 문항이 두 번 끝난 trace 를 읽었다")
+        try:   # 러너도 모델을 올리기 전에(out_dir) 멈춘다
+            out_dir(res.parent, {"q1", "q2", "q3"}, make=False, root=_ROOT)
+        except SystemExit as e:
+            assert "두 실행이 섞였다" in str(e), e
+        else:
+            raise AssertionError("두 실행이 섞인 폴더를 출력 폴더로 받아들였다")
+        res.unlink()
+        # 쓰다 잘린 줄이 여러 바이트 글자(한글) 가운데서 끊겨도 읽는 쪽·이어 쓰는 쪽·출력 폴더 검사 모두 그 줄만 뺀다
+        tr3 = Tracer(res, system="proposed")
+        with tr3.query("q1") as s:
+            s.update(verdict="ANSWER", answer="감")
+        cut = json.dumps({"system": "proposed", "qid": "q2", "step": 1, "tool": "_run", "verdict": "ANSWER", "answer": "감"},
+                         ensure_ascii=False).encode()
+        res.write_bytes(res.read_bytes() + cut[:cut.index("감".encode()) + 1])   # '감' 의 첫 바이트 뒤에서 끊긴다
+        assert done_qids(res) == {"q1"} and len(read_traces(res)[1]) == 1, read_traces(res)
+        assert out_dir(res.parent, {"q1", "q2"}, make=False, root=_ROOT) == res.parent.resolve()
+        assert all_qids(res.parent) == {"q1"}
+        # 문항 세트 검사는 끝나지 않은 시도의 줄도 본다: 다른 세트의 줄이 끝나지 않았다고 빠지면 안 된다
+        res.write_text(json.dumps({"system": "proposed", "qid": "q1", "step": 1, "tool": "_run", "verdict": "ANSWER"}) + "\n"
+                       + json.dumps({"system": "proposed", "qid": "c001", "step": 1, "tool": "route"}) + "\n",
+                       encoding="utf-8")
+        q1_runs = [r for r in read_traces(res)[0] if r["tool"] == "_run"]
+        for items_, msg in (({"q1"}, "이 문항 세트에 없는 qid"), ({"q1", "c001", "q9"}, "INCOMPLETE")):
+            try:
+                check_items(res.parent, q1_runs, items_)
+            except SystemExit as e:
+                assert msg in str(e), e
+            else:
+                raise AssertionError(f"check_items 가 멈추지 않았다: {msg}")
+        check_items(res.parent, q1_runs + [{"qid": "c001"}], {"q1", "c001"})   # 세트가 맞고 다 끝났으면 통과
+        res.unlink()
+        try:   # --out 에 파일 경로(…/proposed.jsonl)를 주면 그 이름의 폴더를 만들지 않고 거부한다
+            out_dir(Path(d) / "resume" / "proposed.jsonl", set(), make=False, root=_ROOT)
+        except SystemExit as e:
+            assert "--out 은 폴더다" in str(e), e
+        else:
+            raise AssertionError("이름이 .jsonl 로 끝나는 --out 을 받아들였다")
+        if os.geteuid():   # 읽을 수 없는 trace 는 traceback 이 아니라 이유를 말하고 멈춘다 (root 는 권한과 무관하게 읽는다)
+            (Path(d) / "resume" / "x.jsonl").write_text("{}\n", encoding="utf-8")
+            (Path(d) / "resume" / "x.jsonl").chmod(0)
+            try:
+                read_traces(Path(d) / "resume")
+            except SystemExit as e:
+                assert "읽지 못했다" in str(e), e
+            else:
+                raise AssertionError("읽을 수 없는 trace 를 읽었다고 했다")
+            (Path(d) / "resume" / "x.jsonl").chmod(0o644)
+        else:
+            skipped.append("읽을 수 없는 trace(root 로 실행)")
+
         def reason(path) -> str | None:   # 거부한 이유, 받아들이면 None
             try:
                 check_out(path, root=_ROOT)
@@ -473,7 +639,6 @@ if __name__ == "__main__":
         os.link(out, Path(d) / "hard" / "proposed.jsonl")
         assert refused(Path(d) / "sym") and refused(Path(d) / "hard"), "링크가 든 폴더를 받아들였다"
         assert not refused(Path(d) / "new"), "링크 없는 폴더를 거부했다"
-        skipped = []   # 이 기계에서 할 수 없어 건너뛴 시험 — OK 줄에 함께 적는다
         if hasattr(os, "mkfifo"):   # FIFO 는 상대가 열 때까지 읽기·쓰기가 멈춘다
             (Path(d) / "fifo").mkdir()
             os.mkfifo(Path(d) / "fifo" / "proposed.jsonl")
@@ -495,8 +660,8 @@ if __name__ == "__main__":
         (items / "proposed.jsonl").write_text(out.read_text(encoding="utf-8"), encoding="utf-8")
         assert done_qids(items / "proposed.jsonl") == {"qa_0001", "qa_0002"}
         u = Path(d) / "u2028.jsonl"   # JSON 문자열 안의 U+2028 은 줄바꿈이 아니다
-        u.write_text(json.dumps({"qid": "qa_0001", "tool": "_run", "answer": "a\u2028b"}, ensure_ascii=False) + "\n",
-                     encoding="utf-8")
+        u.write_text(json.dumps({"qid": "qa_0001", "tool": "_run", "verdict": "ANSWER", "answer": "a\u2028b"},
+                                ensure_ascii=False) + "\n", encoding="utf-8")
         assert done_qids(u) == {"qa_0001"}
         # 러너가 찍는 분석 명령의 폴더 인자: UTF-8 이 아닌 바이트는 $'\xff' 꼴로 적어 붙여 넣으면 같은 경로가 된다
         assert shell_arg(Path("/a b")) == "'/a b'", "셸 인자를 따옴표로 감싸지 않았다"
@@ -517,13 +682,22 @@ if __name__ == "__main__":
                 raise AssertionError(f"다른 문항 세트의 trace 가 든 폴더를 받아들였다: {name}")
 
         # 하위 폴더(이름이 .jsonl 로 끝나도)는 읽지 않는다: 그 안의 다른 실행은 분석에도 문항 세트 검사에도 들어가지
-        # 않는다. 그 안으로는 아무것도 쓰지 않으니 그 안의 링크도 따지지 않는다
+        # 않는다. 그 안으로는 아무것도 쓰지 않으니 그 안의 링크도 따지지 않는다. 이름이 .jsonl 로 끝나는 하위 폴더는
+        # 러너가 쓸 조건 파일 자리를 막으므로(이어 쓰려다 모델을 올린 뒤에 멈춘다) out_dir 가 거부한다
         for sub, qid in (("sub", "c003"), ("old.jsonl", "c004")):
             (items / sub).mkdir()
-            (items / sub / "proposed.jsonl").write_text(json.dumps({"qid": qid, "tool": "_run"}) + "\n", encoding="utf-8")
+            (items / sub / "proposed.jsonl").write_text(json.dumps({"qid": qid, "tool": "_run", "verdict": "ANSWER"}) + "\n",
+                                                        encoding="utf-8")
         (items / "sub" / "latest").symlink_to(items / "sub" / "proposed.jsonl")
         assert not {"c003", "c004"} & {r.get("qid") for r in read_traces(items)[0]}, "read_traces 가 하위 폴더를 읽었다"
         assert not refused(items), "하위 폴더 안의 링크 때문에 폴더를 거부했다"
+        try:
+            out_dir(items, {"qa_0001", "qa_0002"}, make=False, root=_ROOT)
+        except SystemExit as e:
+            assert "파일이 아니다" in str(e), e
+        else:
+            raise AssertionError("조건 파일 이름의 폴더가 든 출력 폴더를 받아들였다")
+        (items / "old.jsonl").rename(items / "old")
         assert out_dir(items, {"qa_0001", "qa_0002"}, make=False, root=_ROOT) == items.resolve()
 
         # 이 저장소 안: 커밋된 기준선 폴더·그 안의 폴더·그것을 담은 폴더와 eval/out 밖은 거부하고, eval/out 아래는 받는다

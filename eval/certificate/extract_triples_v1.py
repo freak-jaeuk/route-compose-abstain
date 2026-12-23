@@ -92,14 +92,14 @@ def rca_cond(subset, style):
 
 def load_rca(runs_dir, gold_path, style):
     gold = {r["qid"]: r for r in
-            (json.loads(l) for l in gold_path.read_text(encoding="utf-8").splitlines() if l.strip())}
+            (json.loads(l) for l in gold_path.read_text(encoding="utf-8").split("\n") if l.strip())}
     N, NA = len(gold), sum(g["answerable"] for g in gold.values())
     subsets = [frozenset(c) for k in range(6) for c in itertools.combinations(GATES, k)]
     runs, V = {}, {}
     for S in subsets:
         name = rca_cond(S, style)
         rows = [r for r in (json.loads(l) for l in
-                            (runs_dir / f"{name}.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())
+                            (runs_dir / f"{name}.jsonl").read_text(encoding="utf-8").split("\n") if l.strip())
                 if r.get("tool") == "_run"]
         assert len(rows) == N, f"{name}: {len(rows)} != {N}"
         runs[S] = {r["qid"]: r for r in rows}
@@ -207,7 +207,7 @@ def guard_system():
     dec, grp = defaultdict(dict), {}
     for path in sorted(GUARD.glob("*.jsonl")):
         g = path.stem
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             r = json.loads(line)

@@ -13,14 +13,14 @@ import json, collections, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from rca.trace import analysis_paths, read_traces  # noqa: E402
+from rca.trace import all_qids, analysis_paths, read_traces  # noqa: E402
 RUNS, OUT = analysis_paths(sys.argv[1] if len(sys.argv) > 1 else None,
                            "eval/runs_confirmation", "eval/confirmation_summary.json", root=ROOT)
 items = {x["qid"]: x for x in (json.loads(l) for l in open(ROOT / "eval/qa/confirmation.jsonl"))}
 rows, corrupt = read_traces(RUNS)
 if corrupt:
     print(f"⚠ 깨진 줄 {len(corrupt)}")
-other = sorted({r.get("qid") for r in rows} - set(items) - {None}, key=str)   # 폴더의 모든 줄
+other = sorted(all_qids(RUNS) - set(items), key=str)   # 폴더의 모든 줄(끝나지 않은 시도의 줄도)
 if other:
     sys.exit(f"{RUNS}: 확인셋 문항이 아닌 qid {len(other)}개가 있다(예: {', '.join(map(str, other[:3]))}) — " + (
         "커밋된 기준선이 온전하지 않다(git status 로 확인하라)" if RUNS == ROOT / "eval/runs_confirmation" else

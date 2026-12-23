@@ -33,7 +33,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.trace import read_traces  # noqa: E402
+from rca.trace import check_items, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "eval"))
@@ -56,11 +56,13 @@ SHIPPED = {"privacy": 0.02, "gate": 0.10, "router": 0.25}
 
 def load():
     gold = {}
-    for line in GOLD.read_text(encoding="utf-8").splitlines():
+    for line in GOLD.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             g = json.loads(line)
             gold[g["qid"]] = g
-    rows, _ = read_traces(RUNS)
+    rows, corrupt = read_traces(RUNS)
+    if corrupt:   # 이 스크립트는 커밋된 기준선만 읽는다: 뺀 줄이 있으면 기준선이 온전하지 않다
+        sys.exit(f"⚠ 깨진 줄 {len(corrupt)} in {RUNS} (예: {corrupt[0]}) — 커밋된 기준선이 온전하지 않다(git status 로 확인하라)")
     by = defaultdict(list)
     for r in rows:
         if r.get("tool") == "_run":
@@ -100,6 +102,10 @@ def main() -> None:
     for s in ("proposed", "no_abstain"):
         if s not in by:
             sys.exit(f"{s} trace 없음")
+        try:   # 빠진 문항이나 다른 세트의 줄이 있으면 커밋된 JSON 을 다시 쓰지 않는다
+            check_items(RUNS, by[s], gold)
+        except SystemExit as e:
+            sys.exit(f"{e} — 이 스크립트는 커밋된 기준선만 읽는다: 기준선이 온전하지 않다(git status 로 확인하라)")
     on, off = by["proposed"], by["no_abstain"]
 
     off_pairs = [((r.get("answer_confidence") or 0.0), bool(gold[r["qid"]]["answerable"]))

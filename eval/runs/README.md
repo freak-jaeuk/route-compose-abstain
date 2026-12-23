@@ -44,6 +44,7 @@ Both bugs are fixed at the source (`src/rca/orchestrator.py`, `eval/run_eval.py`
 `eval/shapley.py`, `eval/run_confirmation.py`): these runners now write `backbone: null`, and a `route` step
 records `kind: "rules"` when the rule router ran. Rows already in these files keep the old values. The runners
 no longer write into this folder; a resumed run in an `--out` folder that already holds old rows (for example a
-copy of these files) appends rows with the new values to that file. The demo server (`src/rca/api.py`) still writes
-`backbone: "gpt-oss-20b"` to `data/runs/api.jsonl`, whatever ran. Re-running all 33 conditions
+copy of these files) appends rows with the new values to that file. The demo server (`src/rca/api.py`) also writes
+`backbone: null` to `data/runs/api.jsonl`; its `route` and `generate_answer` lines name the model that the LLM reply
+reported (`model`) when an LLM ran. Re-running all 33 conditions
 purely to correct two labels would cost ~4.5 h and change no result, so it has not been done.

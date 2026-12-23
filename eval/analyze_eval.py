@@ -15,7 +15,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from rca.trace import check_out, read_traces  # noqa: E402
+from rca.trace import all_qids, check_out, read_traces  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLD = ROOT / "eval/qa/gold.jsonl"
@@ -69,22 +69,18 @@ def _fill_hint(system, rs, gold) -> str:
     """빠진 문항을 어떻게 할지. 커밋된 폴더나 그 사본을 지금 코드로 채우면 옛 기준선에 새 줄이 섞이므로 권하지 않는다."""
     if RUNS.resolve() == BASE.resolve():
         return "커밋된 기준선이 온전하지 않다(git status 로 확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다"
-    if len(rs) > len(gold):
-        return ("같은 qid 의 `_run` 줄이 겹친다 — 한 파일에 두 실행이 붙었거나(지원하지 않는다, src/rca/trace.py) "
-                "같은 조건의 trace 가 이 폴더의 다른 파일에도 있다")
     try:
         check_out(RUNS, root=ROOT)
     except SystemExit as e:
         return f"{e}. 커밋된 폴더면 커밋된 그대로 빠진 문항이 있을 수 있다(docs/IMPLEMENTATION.md §7)"
     runner = ("eval/shapley.py --game 5" if system.startswith("shap5_") or system == "loo_low_router_confidence"
               else "eval/shapley.py" if system.startswith("shap_") else "eval/run_eval.py")
-    return ("직접 돌린 --out 폴더면 verdict 있는 `_run` 줄이 없는 qid 의 줄과 잘린 줄을 먼저 손으로 지우고(중단·예외로 끝난 "
-            f"문항은 이어 돌 때 건너뛰거나 겹친다, docs/IMPLEMENTATION.md §7) {runner} 를 같은 --out 으로 다시 돌려 채운다. "
+    return (f"직접 돌린 --out 폴더면 {runner} 를 같은 --out 으로 다시 돌려 채운다(중단·예외로 끝난 문항도 다시 돈다). "
             "커밋된 폴더의 사본이면 채우지 말고(옛 기준선에 지금 코드의 줄이 섞인다) 새 --out 폴더로 처음부터 돈다")
 
 def main() -> None:
     gold = {}
-    for line in GOLD.read_text(encoding="utf-8").splitlines():
+    for line in GOLD.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             g = json.loads(line)
             gold[g["qid"]] = g
@@ -96,7 +92,7 @@ def main() -> None:
     for r in rows:
         if r.get("tool") == "_run":
             runs_by[r["system"]].append(r)
-    other = sorted({r.get("qid") for r in rows} - set(gold) - {None}, key=str)   # 러너의 out_dir 처럼 폴더의 모든 줄
+    other = sorted(all_qids(RUNS) - set(gold), key=str)   # 러너의 out_dir 처럼 폴더의 모든 줄(끝나지 않은 시도의 줄도)
     if other:
         sys.exit(f"{RUNS}: gold 에 없는 qid {len(other)}개가 있다(예: {', '.join(map(str, other[:3]))}) — " + (
             "커밋된 기준선이 온전하지 않다(git status 로 확인하라)" if RUNS.resolve() == BASE.resolve() else

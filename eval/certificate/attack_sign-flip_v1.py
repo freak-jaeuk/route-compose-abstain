@@ -38,11 +38,11 @@ EPS = 1e-12
 
 def load_gold(p: Path) -> dict:
     return {json.loads(l)["qid"]: json.loads(l)
-            for l in p.read_text(encoding="utf-8").splitlines() if l.strip()}
+            for l in p.read_text(encoding="utf-8").split("\n") if l.strip()}
 
 
 def runs(path: Path) -> list:
-    return [r for r in (json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip())
+    return [r for r in (json.loads(l) for l in path.read_text(encoding="utf-8").split("\n") if l.strip())
             if r.get("tool") == "_run"]
 
 

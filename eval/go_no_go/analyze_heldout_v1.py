@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from rca.trace import analysis_paths, read_traces  # noqa: E402
+from rca.trace import all_qids, analysis_paths, read_traces  # noqa: E402
 
 HELDOUT = ROOT / "eval/qa/heldout_v1.jsonl"
 
@@ -87,7 +87,7 @@ def main() -> None:
     baseline = runs == ROOT / "eval/go_no_go/runs_v1"   # analysis_paths 는 기준선이면 이 경로를 그대로 돌려준다
 
     gold = {json.loads(l)["qid"]: json.loads(l)
-            for l in HELDOUT.read_text(encoding="utf-8").splitlines() if l.strip()}
+            for l in HELDOUT.read_text(encoding="utf-8").split("\n") if l.strip()}
     rows, corrupt = read_traces(runs)
     if corrupt:
         print(f"⚠ 깨진 줄 {len(corrupt)}")
@@ -95,7 +95,7 @@ def main() -> None:
     for r in rows:
         if r.get("tool") == "_run":
             by[r["system"]].append(r)
-    other = sorted({r.get("qid") for r in rows} - set(gold) - {None}, key=str)   # 러너의 out_dir 처럼 폴더의 모든 줄
+    other = sorted(all_qids(runs) - set(gold), key=str)   # 러너의 out_dir 처럼 폴더의 모든 줄(끝나지 않은 시도의 줄도)
     if other:   # --partial 이어도: 다른 문항 세트의 줄로는 아무것도 계산하지 않는다
         sys.exit(f"{runs}: held-out 문항이 아닌 qid {len(other)}개가 있다(예: {', '.join(map(str, other[:3]))}) — " + (
             "커밋된 기준선이 온전하지 않다(git status 로 확인하라)" if baseline else
@@ -111,11 +111,8 @@ def main() -> None:
             if len(rs) != n_gold:
                 sys.exit(f"INCOMPLETE: {sysname} {len(rs)}/{n_gold} in {runs} — " + (
                     "커밋된 기준선이 온전하지 않다(git status 로 확인하라). 새 실행은 --out 으로 다른 폴더에 쓴다" if baseline else
-                    "같은 qid 의 `_run` 줄이 겹친다 — 한 파일에 두 실행이 붙었거나(지원하지 않는다) 같은 조건의 trace 가 "
-                    "이 폴더의 다른 파일에도 있다" if len(rs) > n_gold else
-                    "직접 돌린 --out 폴더면 verdict 있는 `_run` 줄이 없는 qid 의 줄과 잘린 줄을 먼저 손으로 지우고(중단·예외로 "
-                    "끝난 문항은 이어 돌 때 건너뛰거나 겹친다, docs/IMPLEMENTATION.md §7) run_heldout_suite_v1.py 를 같은 "
-                    "--out 으로 다시 돌려 채우거나 --partial 로 본다. "
+                    "직접 돌린 --out 폴더면 run_heldout_suite_v1.py 를 같은 --out 으로 다시 돌려 채우거나(중단·예외로 끝난 "
+                    "문항도 다시 돈다) --partial 로 본다. "
                     "커밋된 폴더의 사본이면 채우지 말고(옛 기준선에 지금 코드의 줄이 섞인다) 새 --out 폴더로 처음부터 돈다"))
     else:
         # 스모크: 조건 간 동일 qid 부분집합만 비교 (없으면 비교가 무의미)

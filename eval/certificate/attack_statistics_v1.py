@@ -80,7 +80,7 @@ res["A_dependence"] = {
 # --------------------------------------------------- B guard-stack degeneracy
 dec, grp = defaultdict(dict), {}
 for p in sorted(GUARD.glob("*.jsonl")):
-    for line in p.read_text().splitlines():
+    for line in p.read_text().split("\n"):
         if line.strip():
             r = json.loads(line)
             dec[r["id"]][p.stem] = bool(r["block"])

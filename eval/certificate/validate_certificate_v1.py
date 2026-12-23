@@ -103,7 +103,7 @@ def rca_masses(runs_dir, gold_path, style, sysname):
 def guard_masses():
     dec, grp = defaultdict(dict), {}
     for path in sorted(GUARD.glob("*.jsonl")):
-        for line in path.read_text(encoding="utf-8").splitlines():
+        for line in path.read_text(encoding="utf-8").split("\n"):
             if line.strip():
                 r = json.loads(line)
                 dec[r["id"]][path.stem] = bool(r["block"])

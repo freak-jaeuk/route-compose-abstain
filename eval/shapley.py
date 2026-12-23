@@ -101,7 +101,7 @@ def subsets():
 
 def load_gold() -> dict:
     return {json.loads(l)["qid"]: json.loads(l)
-            for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()}
+            for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()}
 
 
 def risk_of(runs, gold) -> float:
@@ -114,7 +114,7 @@ def risk_of(runs, gold) -> float:
 def run_condition(name: str, abstain_on: frozenset, gold_rows: list, agents) -> int:
     """빠진 문항만 돌리고, 새로 돌린 문항 수를 돌려준다."""
     out = RUNS / f"{name}.jsonl"
-    done = done_qids(out)   # 예외로 끝난 문항도 여기 들고, risk_of 는 그것을 답하지 않은 것으로 센다
+    done = done_qids(out)   # 끝난 문항(verdict 가 있는 `_run` 줄)만 든다. 예외·Ctrl-C 로 끝난 문항은 다시 돈다
     todo = [g for g in gold_rows if g["qid"] not in done]
     if not todo:
         return 0
@@ -163,7 +163,7 @@ def main() -> None:
     PLAYERS, SUFFIX = _GAMES[args.game]
     ALWAYS_ON = frozenset(ALL_TRIGGERS) - frozenset(PLAYERS)
     gold = load_gold()
-    gold_rows = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()]
+    gold_rows = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()]
     qids = {g["qid"] for g in gold_rows}
     RUNS = out_dir(args.out, qids, make=not args.dry, root=ROOT)   # 모델을 올리기 전에 거부한다. --dry 는 폴더를 만들지 않는다
     OUT = RUNS / f"shapley{SUFFIX}.json"

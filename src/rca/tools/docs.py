@@ -6,13 +6,17 @@
 
 한국어는 형태소 토크나이저 없이 BM25가 무의미하므로 kiwipiepy를 쓴다.
 dense/reranker는 기본 CPU에서 돈다(RCA_DEVICE 로 바꿀 수 있다).
-임베딩은 빌드 시 1회 계산해 캐시하고, 이후엔 로드만 한다.
+임베딩은 1회 계산해 캐시하고, 이후엔 로드만 한다. 캐시는 청크 파일마다 따로 두고(기준 청크는 law_emb.npy, 다른
+청크 파일은 그 옆의 <이름>.emb.npy), 곁에 둔 도장(<캐시>.stamp.json: 모델 이름과 청크마다 본문 sha256)으로 행마다
+확인한다(DocAgent._load_or_build_emb).
 
 도구 진입점: DocAgent(...).search(query, k) → [{chunk_id, article_no, text, score, span}]
 """
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -65,12 +69,23 @@ def rrf(rank_lists: list[list[int]], k: int = 60) -> dict[int, float]:
     return score
 
 
+def _write_atomic(path: Path, data: bytes) -> None:
+    """같은 폴더의 임시 파일에 쓴 뒤 바꿔 넣는다. 읽는 쪽은 옛 파일이나 새 파일 하나만 본다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 class DocAgent:
     def __init__(self, chunks_path: Path = CHUNKS, rebuild: bool = False):
         from kiwipiepy import Kiwi
         import bm25s
 
-        self.chunks = [json.loads(l) for l in chunks_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        self.chunks = [json.loads(l) for l in chunks_path.read_text(encoding="utf-8").split("\n") if l.strip()]
+        # 청크 파일마다 자기 캐시: 다른 청크 파일이 기준 캐시(law_emb.npy)를 읽거나 덮지 않는다
+        self.emb_cache = (EMB_CACHE if Path(chunks_path).resolve() == CHUNKS.resolve()
+                          else Path(chunks_path).with_suffix(".emb.npy"))
         self.kiwi = Kiwi()
 
         corpus_tokens = [_tokenize(c["text"], self.kiwi) for c in self.chunks]
@@ -80,15 +95,35 @@ class DocAgent:
         self.emb = self._load_or_build_emb(rebuild)
 
     def _load_or_build_emb(self, rebuild: bool) -> np.ndarray:
-        if EMB_CACHE.exists() and not rebuild:
-            emb = np.load(EMB_CACHE)
-            if len(emb) == len(self.chunks):
-                return emb
-        vecs = _emb_model().encode([c["text"] for c in self.chunks],
-                                   normalize_embeddings=True, show_progress_bar=False)
-        emb = np.asarray(vecs, dtype=np.float32)
-        EMB_CACHE.parent.mkdir(parents=True, exist_ok=True)
-        np.save(EMB_CACHE, emb)
+        """캐시를 행 수가 아니라 도장(모델 이름과 청크마다 본문 sha256)으로 확인한다. 맞으면 그대로 읽는다.
+        아니면 전부 다시 임베딩하되, 본문이 같은 청크(도장의 본문 해시가 같은 행)는 캐시의 벡터 바이트를 그대로 둔다 —
+        커밋된 trace 는 그 벡터로 만들어졌다. 도장이 없는 옛 캐시는 행마다 새 벡터와 비교해(원소 차 1e-4 이하) 같은
+        행의 바이트를 둔다. 본문이 바뀐 청크만 새 벡터가 된다. 바이트가 그대로면 캐시를 다시 쓰지 않고, 쓸 때는 임시
+        파일에 쓴 뒤 바꿔 넣는다(eval/shapley.py --shard 처럼 여러 프로세스가 함께 열어도 반쪽 파일을 읽지 않게).
+        도장은 모델 이름만 보고 가중치 판(revision)은 보지 않는다. rebuild=True 면 캐시를 쓰지 않고 새로 만든다."""
+        texts = [c["text"] for c in self.chunks]
+        want = {"model": EMB_MODEL, "texts": [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in texts]}
+        stamp = self.emb_cache.with_name(self.emb_cache.name + ".stamp.json")
+        old = np.load(self.emb_cache) if self.emb_cache.exists() and not rebuild else None
+        try:
+            have = json.loads(stamp.read_text(encoding="utf-8")) if old is not None else None
+        except (OSError, ValueError):
+            have = None
+        if have == want and len(old) == len(texts):
+            return old
+        emb = np.asarray(_emb_model().encode(texts, normalize_embeddings=True, show_progress_bar=False),
+                         dtype=np.float32)
+        if old is not None and isinstance(have, dict) and have.get("model") == EMB_MODEL \
+                and len(have.get("texts") or []) == len(old):
+            same = {h: old[j] for j, h in enumerate(have["texts"])}   # 본문 해시 → 캐시 벡터
+            emb = np.stack([same.get(h, emb[i]) for i, h in enumerate(want["texts"])]).astype(np.float32)
+        elif old is not None and old.shape == emb.shape:   # 도장 없는 옛 캐시
+            emb = np.where(np.all(np.abs(old - emb) <= 1e-4, axis=1)[:, None], old, emb)
+        if old is None or not np.array_equal(emb, old):
+            buf = io.BytesIO()
+            np.save(buf, emb)
+            _write_atomic(self.emb_cache, buf.getvalue())
+        _write_atomic(stamp, json.dumps(want).encode("utf-8"))
         return emb
 
     def search(self, query: str, k: int = 5, cand: int = 30,
@@ -133,7 +168,59 @@ class DocAgent:
         return out
 
 
+def _selfcheck_cache() -> None:
+    """임베딩 캐시 규칙(모델 없이 가짜 인코더로): 본문만 바뀐 청크는 다시 임베딩하고 나머지 행의 바이트는 두며,
+    다른 경로의 청크 파일은 기준 캐시를 건드리지 않는다."""
+    import tempfile
+
+    global _embedder
+    calls = []
+
+    class Fake:   # 본문에서 정해지는 벡터. jitter 로 같은 본문의 재임베딩이 조금 다른 경우를 흉내 낸다
+        jitter = 0.0
+
+        def encode(self, texts, **kw):
+            calls.append(len(texts))
+            v = np.array([[(hashlib.sha256(t.encode()).digest()[i] / 255.0) for i in range(8)] for t in texts],
+                         dtype=np.float32)
+            return v + np.float32(self.jitter)
+
+    saved, _embedder = _embedder, Fake()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "law_chunks.jsonl"
+
+            def write(texts):
+                p.write_text("".join(json.dumps({"chunk_id": f"c{i}", "article_no": "제1조", "article_title": "",
+                                                 "text": t}, ensure_ascii=False) + "\n" for i, t in enumerate(texts)),
+                             encoding="utf-8")
+
+            write(["가 나", "다 라", "마 바"])
+            a = DocAgent(p)
+            cache = p.with_suffix(".emb.npy")
+            assert a.emb_cache == cache and cache.exists(), "다른 경로의 청크 파일이 제 캐시를 쓰지 않았다"
+            first = cache.read_bytes()
+            assert DocAgent(p).emb.shape == (3, 8) and calls == [3], f"도장이 맞는데 다시 임베딩했다: {calls}"
+            write(["가 나", "다 라 바뀜", "마 바"])   # 행 수는 같고 본문 하나만 바뀌었다
+            Fake.jitter = 1e-6
+            b = DocAgent(p).emb
+            assert np.array_equal(b[[0, 2]], a.emb[[0, 2]]), "본문이 같은 행의 바이트가 바뀌었다"
+            assert not np.allclose(b[1], a.emb[1]), "본문이 바뀐 청크에 옛 벡터를 썼다"
+            # 도장 없는 옛 캐시: 거의 같은 행은 그대로 두고 바뀐 행만 새 벡터로
+            write(["가 나", "다 라", "마 바"])
+            cache.write_bytes(first)
+            cache.with_name(cache.name + ".stamp.json").unlink()
+            mtime = cache.stat().st_mtime_ns
+            c = DocAgent(p).emb
+            assert np.array_equal(c, a.emb) and cache.stat().st_mtime_ns == mtime, "같은 캐시를 다시 썼다"
+            Fake.jitter = 0.0
+    finally:
+        _embedder = saved
+    print("docs.py 캐시 자체 점검 OK")
+
+
 if __name__ == "__main__":
+    _selfcheck_cache()
     agent = DocAgent()
     print(f"색인: {len(agent.chunks)}청크, emb {agent.emb.shape}")
     for q in ["감염병의 정의와 급수 분류", "제2급감염병 신고 기한", "역학조사는 언제 하나"]:

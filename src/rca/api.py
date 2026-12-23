@@ -1,10 +1,17 @@
 """FastAPI 데모 — 다중 소스 질의응답 엔드포인트.
 
 모델·DB 로드가 비싸므로 Agents를 lifespan에서 1회 로드해 재사용한다.
-workers=1로 기동한다 — 워커마다 임베딩·리랭커 모델을 따로 올리지 않도록, 그리고 data/runs/api.jsonl 에 쓰는
-프로세스가 하나이도록. qid(api_NNNNN)는 프로세스별 카운터라 한 서버 수명 안에서만 유일하다 — 재기동하면
-api_00001 부터 같은 파일(run_id="api")에 다시 덧붙는다.
+workers=1로 기동한다 — 워커마다 임베딩·리랭커 모델을 따로 올리지 않도록, 그리고 <저장소>/data/runs/api.jsonl 에
+쓰는 프로세스가 하나이도록. 이 경로는 기동한 폴더와 무관하게 저장소 기준이다(그 폴더는 git 이 무시한다).
+qid 는 api_ + 무작위 12자리 16진수라 재기동해도 같은 파일 안에서 겹치지 않는다.
+trace 의 backbone 은 비워 두고, LLM 이 실제로 돈 줄(라우터·답변 생성)에 응답이 밝힌 model 을 적는다. LLM 에 닿지
+못해 근거 나열로 대신한 답은 응답과 _run 줄의 degraded=true 로 표시한다.
 엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서).
+
+다른 사이트에서 보낸 요청은 받지 않는다: /query 는 Content-Type 이 application/json 인 요청만 받고(415), 브라우저가
+다른 사이트라고 밝힌 요청(Sec-Fetch-Site·Origin)은 거부한다(403). Host 는 RCA_ALLOWED_HOSTS(쉼표로 구분, 기본
+localhost,127.0.0.1)에 있어야 한다(400) — DNS 재바인딩으로 같은 출처가 된 남의 페이지를 막는다. 다른 이름으로
+서버에 닿게 하려면 그 이름을 RCA_ALLOWED_HOSTS 에 넣는다.
 
 기동:  PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 질의:  curl -s localhost:8000/query -H 'content-type: application/json' -d '{"question":"..."}'
@@ -12,12 +19,17 @@ api_00001 부터 같은 파일(run_id="api")에 다시 덧붙는다.
 
 from __future__ import annotations
 
+import os
 import time
+import uuid
 from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .orchestrator import Agents, run_query
 from .trace import Tracer
@@ -35,6 +47,23 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Route·Compose·Abstain", lifespan=lifespan)
+app.add_middleware(TrustedHostMiddleware,
+                   allowed_hosts=[h.strip() for h in os.environ.get("RCA_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+                                  if h.strip()])
+TRACE = Path(__file__).resolve().parents[2] / "data/runs/api.jsonl"   # 저장소 기준(.gitignore 의 data/runs/)
+
+
+def same_site_json(request: Request) -> None:
+    """교차 사이트 요청 차단. Content-Type 이 JSON 이 아니면 415(브라우저는 다른 사이트에서 JSON 을 보내려면 사전 요청을
+    먼저 보내야 하고, 이 서버는 그것을 허락하지 않는다). 브라우저가 다른 사이트라고 밝히면 403."""
+    ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype != "application/json" and not ctype.endswith("+json"):
+        raise HTTPException(415, "Content-Type: application/json 요청만 받는다")
+    if request.headers.get("sec-fetch-site") not in (None, "same-origin", "none"):
+        raise HTTPException(403, "다른 사이트에서 보낸 요청은 받지 않는다")
+    origin = request.headers.get("origin")
+    if origin and urlsplit(origin).netloc != request.headers.get("host"):
+        raise HTTPException(403, "다른 출처(Origin)에서 보낸 요청은 받지 않는다")
 
 
 class Q(BaseModel):
@@ -42,23 +71,22 @@ class Q(BaseModel):
     use_llm: bool = True
 
 
-@app.post("/query")
+@app.post("/query", dependencies=[Depends(same_site_json)])
 def query(q: Q) -> dict:
-    _state["n"] += 1
-    qid = f"api_{_state['n']:05d}"
+    _state["n"] += 1   # /health 의 요청 수일 뿐 — qid 는 재기동해도 겹치지 않게 따로 만든다
+    qid = f"api_{uuid.uuid4().hex[:12]}"
     # 요청당 Tracer 인스턴스 → 동시 요청의 step 번호가 섞이지 않는다(단일 writer 계약).
-    from pathlib import Path
-    tr = Tracer(Path("data/runs/api.jsonl"), run_id="api", system="proposed",
-                backbone="gpt-oss-20b")
+    tr = Tracer(TRACE, run_id="api", system="proposed", backbone=None)   # 모델은 LLM 이 돈 줄에 적힌다
     t0 = time.perf_counter()
     with tr.query(qid) as summ:
         st = run_query(q.question, qid, tr, _state["agents"], use_llm=q.use_llm)
         summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
-                    abstain_reason=st.abstain_reason, cited=st.cited)
+                    abstain_reason=st.abstain_reason, cited=st.cited, degraded=st.degraded)
     return {
         "question": q.question,
         "route": st.route_pred, "route_conf": st.route_conf,
         "verdict": st.verdict,
+        "degraded": st.degraded,
         "answer": st.answer,
         "abstain_reason": st.abstain_reason,
         "confidence": st.answer_confidence,
@@ -116,6 +144,7 @@ async function go(){
   out.innerHTML=`<div class=card>
    <span class="tag ${ab?'abstain':''}">${d.verdict}</span>
    <span class=tag>route: ${d.route} (${(d.route_conf||0).toFixed(2)})</span>
+   ${d.degraded?`<span class="tag abstain">LLM 없음: 근거만 나열</span>`:''}
    ${d.abstain_reason?`<span class="tag abstain">${d.abstain_reason}</span>`:''}
    <div class=answer style="margin-top:.6rem">${(d.answer||'근거가 부족하여 답변하지 않습니다.').replace(/</g,'&lt;')}</div>
    <div class=meta>근거: ${(d.evidence||[]).map(e=>e.type+':'+e.source).join(', ')||'—'} · ${d.elapsed_ms}ms</div>
@@ -124,3 +153,114 @@ async function go(){
  }catch(e){out.innerHTML='<p>오류: '+e+'</p>'}
 }
 </script></html>"""
+
+
+if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU·네트워크 없이 돈다
+    import json
+    import tempfile
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from fastapi.testclient import TestClient
+
+    from . import llm, router
+    from .orchestrator import _generate
+    from .state import RunState
+
+    assert TRACE == Path(__file__).resolve().parents[2] / "data" / "runs" / "api.jsonl", "trace 경로가 저장소 기준이 아니다"
+    replies: list = []   # 가짜 LLM 이 차례로 낼 응답 본문(dict 는 JSON 으로, str 은 그대로)
+
+    class FakeLLM(BaseHTTPRequestHandler):   # 127.0.0.1 의 OpenAI 호환 흉내 — 모델을 돌리지 않는다
+        def _send(self, body: bytes) -> None:
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            self._send(b'{"data": []}')
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length", 0)))
+            r = replies.pop(0)
+            self._send((r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)).encode())
+
+        def log_message(self, *a):
+            pass
+
+    def reply(content: str, **extra) -> dict:
+        return {"model": "fake-1", "choices": [{"message": {"content": content}}],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2}, **extra}
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeLLM)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    llm.BASE = f"http://127.0.0.1:{srv.server_address[1]}/v1"
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)   # 기동한 폴더 아래에는 아무것도 만들지 않는다(trace 는 저장소 기준 경로에 쓴다)
+        # 라우터: 형식이 틀린 응답은 예외가 아니라 규칙 폴백, 정상 응답은 모델 이름을 돌려준다
+        for bad in (reply('{"route": "SQL", "conf": "high"}'), reply('{"route": "SQL", "conf": null}'),
+                    reply('{"route": "SQL", "conf": "nan"}'), {"model": "x"}, {"choices": []},
+                    {"choices": [{"message": None}]}, reply("라우팅 불가")):
+            replies.append(bad)
+            assert router.route("2023년 시도별 수두 발생 건수")["via"] == "rules", bad
+        replies.append(reply('{"route": "SQL", "conf": 0.9}', usage=None))
+        r = router.route("2023년 시도별 수두 발생 건수")
+        assert (r["via"], r["route"], r["model"], r["tokens_in"]) == ("llm", "SQL", "fake-1", 0), r
+
+        # 답변 생성: 형식이 틀린 응답은 근거 나열(degraded)로, 'false' 문자열은 거짓으로 읽는다
+        def gen(*rs) -> tuple:
+            replies.extend(rs)
+            st = RunState(run_id="t", qid="q", question="신고 기한은?", system="proposed")
+            st.evidence.append({"source_type": "document", "source_id": "idc:11", "text": "24시간 이내",
+                                "article_no": "제11조"})   # run_query 처럼 dict 를 덧붙인다
+            tr = Tracer(Path(d) / "gen.jsonl", system="proposed")
+            with tr.query("q"):
+                ans, conf = _generate(st, tr)
+            return ans, conf, st.degraded
+        for bad in (reply("JSON 아님"), reply('{"answer": ["a"], "confidence": 0.9}'),
+                    reply('{"answer": "a", "confidence": "high"}'), reply('{"answer": "a", "confidence": 7}'),
+                    reply('{"answer": "", "confidence": 0.9}'), {"choices": [{"message": None}]}):
+            ans, conf, deg = gen(bad)
+            assert deg and ans.startswith("근거:") and conf == 0.5, (bad, ans, conf)
+        assert gen(reply('{"answer": "a", "supported": "false", "confidence": 0.9}')) == ("a", 0.1, False)
+        assert gen(reply('{"answer": "a", "supported": true, "confidence": 0.8}')) == ("a", 0.8, False)
+        lines = [json.loads(x) for x in (Path(d) / "gen.jsonl").read_text(encoding="utf-8").split("\n") if x]
+        assert lines[-2]["model"] == "fake-1", lines[-2]
+        assert any(x.get("kind") == "fallback" for x in lines), "근거 나열로 대신한 답을 trace 에 적지 않았다"
+
+        # API: 모델 로드 없이(가짜 Agents) 진짜 run_query 를 문서 경로로 돌린다
+        class FakeDocs:
+            def search(self, q, k=5, min_score=0.0):
+                return [{"source_id": "idc:11", "text": "24시간 이내에 신고", "article_no": "제11조"}]
+
+        class FakeAgents:
+            def __init__(self):
+                self.docs = FakeDocs()
+
+        globals()["Agents"] = FakeAgents
+        TRACE = Path(d) / "repo" / "data" / "runs" / "api.jsonl"   # 시험 중에는 저장소 대신 임시 폴더에 쓴다
+        srv.shutdown()   # LLM 이 없을 때: 근거 나열 답을 degraded 로 표시한다
+        llm.BASE = "http://127.0.0.1:9/v1"
+        body = {"question": "제2급감염병의 신고 기한은 며칠 이내인가"}
+        qids = []
+        for _ in range(2):   # 재기동해도 qid 가 겹치지 않는다
+            with TestClient(app, base_url="http://localhost") as c:
+                for _ in range(2):
+                    res = c.post("/query", json=body)
+                    assert res.status_code == 200 and res.json()["degraded"] is True, res.text
+                assert c.post("/query", content=json.dumps(body)).status_code == 415, "Content-Type 없는 요청을 받았다"
+                assert c.post("/query", content=json.dumps(body),
+                              headers={"content-type": "text/plain"}).status_code in (415, 422)
+                assert c.post("/query", content=json.dumps(body).encode(),
+                              headers={"content-type": "application/json; charset=utf-8"}).status_code == 200
+                for h in ({"sec-fetch-site": "cross-site"}, {"origin": "https://evil.example"}):
+                    assert c.post("/query", json=body, headers=h).status_code == 403, f"교차 사이트 요청을 받았다: {h}"
+                assert c.post("/query", json=body, headers={"origin": "http://localhost"}).status_code == 200
+                assert c.post("/query", json=body, headers={"host": "evil.example"}).status_code == 400, "남의 Host 를 받았다"
+        runs = [json.loads(x) for x in TRACE.read_text(encoding="utf-8").split("\n") if x]
+        done = [x for x in runs if x["tool"] == "_run"]
+        assert len({x["qid"] for x in done}) == len(done) == 8, [x["qid"] for x in done]   # 받은 요청 4개 × 기동 2번
+        assert all(x["degraded"] is True and x["backbone"] is None for x in done), done[0]
+        assert not any(Path(d).glob("data")), "기동한 폴더 아래에 trace 를 만들었다"
+        os.chdir("/")
+    print("api.py self-check OK")

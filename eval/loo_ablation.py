@@ -36,11 +36,13 @@ TRIGGER_NAME = {
 
 def load():
     gold = {}
-    for line in GOLD.read_text(encoding="utf-8").splitlines():
+    for line in GOLD.read_text(encoding="utf-8").split("\n"):
         if line.strip():
             g = json.loads(line)
             gold[g["qid"]] = g
-    rows, _ = read_traces(RUNS)
+    rows, corrupt = read_traces(RUNS)
+    if corrupt:   # 이 스크립트는 커밋된 기준선만 읽는다: 뺀 줄이 있으면 기준선이 온전하지 않다
+        sys.exit(f"⚠ 깨진 줄 {len(corrupt)} in {RUNS} (예: {corrupt[0]}) — 커밋된 기준선이 온전하지 않다(git status 로 확인하라)")
     by = defaultdict(list)
     for r in rows:
         if r.get("tool") == "_run":

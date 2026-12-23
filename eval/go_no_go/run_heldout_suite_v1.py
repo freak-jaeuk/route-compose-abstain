@@ -11,7 +11,7 @@
 LLM 없음(use_llm=False, generate=False) — 라우팅은 규칙, 검색은 실제 BM25/BGE/reranker(CPU).
 
 trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/go_no_go/runs_v1 과 그 안의 폴더는 읽기 전용이라
-거부한다(rca.trace.out_dir; 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2). 같은 폴더에서는 문항 단위로 이어서 돈다(eval/run_eval.py 와 같은 규칙, 같은 알려진 버그).
+거부한다(rca.trace.out_dir; 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2). 같은 폴더에서는 문항 단위로 이어서 돈다(eval/run_eval.py 와 같은 규칙).
 다른 문항 세트의 trace 가 이미 든 폴더는 거부한다(rca.trace.out_dir).
 
 용례:  PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py --out eval/out/<이름>   # 전 조건 순차
@@ -73,7 +73,7 @@ def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):   # 경로의 UTF-8 이 아닌 바이트를 찍다가 멈추지 않게(노트북·StringIO 출력에는 없다)
         sys.stdout.reconfigure(errors="backslashreplace")
 
-    gold = [json.loads(l) for l in HELDOUT.read_text(encoding="utf-8").splitlines() if l.strip()]
+    gold = [json.loads(l) for l in HELDOUT.read_text(encoding="utf-8").split("\n") if l.strip()]
     qids = {g["qid"] for g in gold}   # --limit·--stride 와 무관하게 held-out 전체
     if args.stride is not None and args.stride < 1 or args.limit is not None and args.limit < 1:
         ap.error("--stride 와 --limit 는 1 이상")

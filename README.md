@@ -45,13 +45,15 @@ LAW_OC=YOUR_OC_KEY python scripts/fetch_law.py  # 3 statutes; LAW_OC is your law
 # data/law/law_grade_diseases.json, which no script in this repository produces.
 python scripts/build_sqlite.py          # structured store
 python scripts/build_document_chunks.py # document chunking
-python scripts/build_graph.py           # knowledge graph (to rebuild, delete data/graph/idc.kuzu first: known bug)
+python scripts/build_graph.py           # knowledge graph (builds next to the old graph and swaps it in when done)
 # First run only: download the embedding and reranker models through the document agent's self-check.
 # Later runs load them from the Hugging Face cache (src/rca/tools/docs.py sets HF_HUB_OFFLINE=1 unless it is set).
 HF_HUB_OFFLINE=0 python src/rca/tools/docs.py
 
 # 2) Demo server (the LLM is an OpenAI-compatible endpoint, default http://localhost:30070/v1)
-#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list (cut at 600 characters), not generated text.
+#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list (cut at 600 characters), not generated text;
+#    the response marks such an answer with "degraded": true. Only JSON requests (Content-Type: application/json) from this site are accepted,
+#    and the Host must be in RCA_ALLOWED_HOSTS (comma-separated, default localhost,127.0.0.1).
 PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 #   → http://localhost:8000  (single-page UI)
 
@@ -76,7 +78,7 @@ python eval/analyze_eval.py eval/out/run1   # with no argument it reads the comm
 python eval/check_paper_numbers.py
 ```
 
-The LLM endpoint is set with `RCA_LLM_BASE` (the base URL including `/v1`; default `http://localhost:30070/v1`) and `RCA_LLM_MODEL`. It must serve OpenAI-style `GET /models` and `POST /chat/completions` without an API key (none is sent). The server checks `GET /models` (HTTP 200, 5-second timeout) before LLM routing and, separately, before answer generation: a failed check before routing means rule routing, and a failed check before generation means the answer is the evidence list (cut at 600 characters). A chat call has a 60-second timeout, and its reply must contain a JSON object within the call's token limit (384 tokens for routing, 800 for an answer; a reasoning model such as the default gpt-oss-20b can spend them before answering). A routing call that fails with an HTTP, timeout or JSON error falls back to the rules; a failed answer call raises, and the API returns HTTP 500. Embedding and reranking run on CPU by default (`RCA_DEVICE` overrides).
+The LLM endpoint is set with `RCA_LLM_BASE` (the base URL including `/v1`; default `http://localhost:30070/v1`) and `RCA_LLM_MODEL`. It must serve OpenAI-style `GET /models` and `POST /chat/completions` without an API key (none is sent). The server checks `GET /models` (HTTP 200, 5-second timeout) before LLM routing and, separately, before answer generation: a failed check before routing means rule routing, and a failed check before generation means the answer is the evidence list (cut at 600 characters). A chat call has a 60-second timeout, and its reply must contain a JSON object within the call's token limit (384 tokens for routing, 800 for an answer; a reasoning model such as the default gpt-oss-20b can spend them before answering). A routing call that fails (HTTP, timeout or JSON error, or a reply without a numeric `conf`) falls back to the rules; an answer call that fails, or whose reply has no string `answer` or no `confidence` between 0 and 1, gives the evidence list instead, marked `"degraded": true` in the response and in the trace. `supported` counts as true only when it is `true` or the string `"true"`. Embedding and reranking run on CPU by default (`RCA_DEVICE` overrides).
 
 ## Evaluation — does abstention prevent answers to unanswerable questions?
 
@@ -176,7 +178,7 @@ leave-one-out gives it the opposite sign (+0.014).
 
 ## Notice
 
-The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl`; a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is.
+The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git); a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is.
 Statute full texts are not redistributed but reproduced via `scripts/fetch_law.py` (source: 법제처 / Ministry of Government Legislation, KOGL).
 
 ## License

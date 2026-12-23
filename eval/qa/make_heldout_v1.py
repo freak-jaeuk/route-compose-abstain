@@ -16,8 +16,18 @@ answerable / gold_abstain_reason 을 **판단이 아니라 스토어 조회**로
 중요: 이 파일은 src/rca 를 임포트하지 않는다. 라벨을 시스템이 만들면 시스템이 자동으로 맞다.
 라벨은 스토어에서만 나와야 한다.
 
-실행:  python eval/qa/make_heldout_v1.py            # 검증 + 생성
-       python eval/qa/make_heldout_v1.py --audit    # 감사표만 출력
+라벨의 알려진 한계(스토어의 특이점에 기댄 라벨 — 저장소나 파서를 고치면 맞는 수정을 틀렸다고 센다):
+  h130  지카바이러스 감염증: 법은 띄어 쓰고 통계 저장소는 붙여 쓴다(지카바이러스감염증, 2019년 전국 3건).
+        이름을 그대로 비교해 '통계에 없는 질병'(OUT_OF_SCHEMA)으로 라벨됐다.
+  h141  제47조 위임: 시행령 제32조의3 이 '법 제45조부터 제47조까지'로 인용하지만 그래프가 범위를 펼치지 않아
+        GRAPH_PATH_NOT_FOUND 로 라벨됐다.
+  h087  제43조 위임: 답할 수 있다는 라벨이 시행령 제20조의 '같은 법 제43조제2항'(의료법) 한 엣지에 기댄다.
+  heldout_v1 로 수정 전후를 비교할 때는 이 세 문항을 뺀다.
+
+실행:  python eval/qa/make_heldout_v1.py [--out 경로]   # 검증 + 생성. 쓸 파일이 이미 있고 내용이 다르면 멈춘다
+       python eval/qa/make_heldout_v1.py --audit           # 감사표만 출력
+기본 출력은 커밋된 eval/qa/heldout_v1.jsonl 이다. 그래프를 다시 지으면 같은 명령이 다른 세트를 만드므로(그래프에서
+풀을 뽑는다), 그 파일을 덮지 않고 멈춘다. 새 세트는 --out 으로 다른 경로에 쓴다.
 """
 
 from __future__ import annotations
@@ -76,7 +86,7 @@ def load_stores() -> dict:
     cell_region = ok_region - dirty
     cell_sum = cell_sum - dirty
 
-    chunks = [json.loads(l) for l in CHUNKS.read_text(encoding="utf-8").splitlines() if l.strip()]
+    chunks = [json.loads(l) for l in CHUNKS.read_text(encoding="utf-8").split("\n") if l.strip()]
     art_title = {}
     for c in chunks:
         art_title.setdefault(c["article_no"], c["article_title"])
@@ -113,7 +123,7 @@ def _iter(res):
 
 # ── 60문항이 쓴 슬롯 (재사용 금지 풀) ────────────────────────────────
 def used_slots(stats_diseases: set) -> tuple[set, set, set]:
-    gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").splitlines() if l.strip()]
+    gold = [json.loads(l) for l in GOLD.read_text(encoding="utf-8").split("\n") if l.strip()]
     qs = [g["question"] for g in gold]
     joined = " ".join(qs)
     d = {x for x in stats_diseases if x.lstrip("@") in joined}
@@ -367,11 +377,24 @@ def audit(items: list[dict], S: dict, gold_qs: set) -> None:
 
 
 if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--audit", action="store_true", help="감사표만 출력")
+    ap.add_argument("--out", type=Path, default=OUT, help="쓸 경로(기본: 커밋된 heldout_v1.jsonl)")
+    args = ap.parse_args()
     items, S, gold_qs = build()
     audit(items, S, gold_qs)
-    if "--audit" not in sys.argv:
-        OUT.write_text("\n".join(json.dumps(i, ensure_ascii=False) for i in items) + "\n",
-                       encoding="utf-8")
-        print(f"\n→ {OUT.relative_to(ROOT)}")
+    if not args.audit:
+        out = args.out.resolve()
+        text = "\n".join(json.dumps(i, ensure_ascii=False) for i in items) + "\n"
+        if out.exists() and out.read_text(encoding="utf-8") != text:
+            raise SystemExit(f"{out}: 이미 있고 내용이 다르다 — 평가 세트를 덮지 않는다(커밋된 trace·결과가 이 파일에 "
+                             "기댄다). 새 세트는 --out 으로 다른 경로에 쓴다")
+        if out.exists():
+            print(f"\n{out}: 내용이 같다 — 쓰지 않았다")
+        else:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(text, encoding="utf-8")
+            print(f"\n→ {out}")
         for i in items[:3] + items[-3:]:
             print("  ", i["qid"], i["route_label"], i["answerable"], i["question"])

@@ -26,7 +26,8 @@ class LLMError(Exception):
 
 def chat(messages: list[dict], max_tokens: int = 512, temperature: float = 0.0,
          timeout: int = 60) -> dict:
-    """단일 호출. 반환 {content, tokens_in, tokens_out}. 실패는 LLMError."""
+    """단일 호출. 반환 {content, tokens_in, tokens_out, model}. 실패와 형식이 틀린 응답은 LLMError.
+    model 은 응답이 밝힌 모델 이름(없으면 None) — trace 에 실제로 돈 모델을 적는다."""
     body = json.dumps({"model": MODEL, "messages": messages,
                        "temperature": temperature, "max_tokens": max_tokens}).encode()
     req = urllib.request.Request(f"{BASE}/chat/completions", data=body,
@@ -36,11 +37,15 @@ def chat(messages: list[dict], max_tokens: int = 512, temperature: float = 0.0,
             d = json.load(r)
     except Exception as e:  # noqa: BLE001
         raise LLMError(f"LLM 호출 실패: {e}") from e
-    msg = d["choices"][0]["message"]
-    usage = d.get("usage", {})
-    return {"content": (msg.get("content") or "").strip(),
-            "tokens_in": usage.get("prompt_tokens", 0),
-            "tokens_out": usage.get("completion_tokens", 0)}
+    try:   # choices 가 없거나 비었거나, message·usage 가 null 이거나, content 가 문자열이 아닌 응답
+        msg = d["choices"][0]["message"]
+        usage = d.get("usage") or {}
+        return {"content": (msg.get("content") or "").strip(),
+                "tokens_in": usage.get("prompt_tokens", 0),
+                "tokens_out": usage.get("completion_tokens", 0),
+                "model": d.get("model")}
+    except (KeyError, IndexError, TypeError, AttributeError) as e:
+        raise LLMError(f"응답 형식 오류: {str(d)[:120]}") from e
 
 
 def chat_json(messages: list[dict], max_tokens: int = 512, **kw) -> dict:

@@ -4,7 +4,7 @@
 게이트 거동이 재현되는가이지 귀속을 다시 하는 게 아니다.
 
 trace 는 --out 폴더에 쓴다. 커밋된 기준선 eval/runs_confirmation 과 그 안의 폴더는 읽기 전용이라
-거부한다(rca.trace.out_dir; 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2). 같은 폴더에서는 문항 단위로 이어서 돈다(eval/run_eval.py 와 같은 규칙, 같은 알려진 버그).
+거부한다(rca.trace.out_dir; 다른 마운트로 닿은 경로처럼 알아보지 못하는 경우는 docs/IMPLEMENTATION.md §2). 같은 폴더에서는 문항 단위로 이어서 돈다(eval/run_eval.py 와 같은 규칙).
 다른 문항 세트의 trace 가 이미 든 폴더는 거부한다(rca.trace.out_dir).
 
 용례:  PYTHONPATH=src python eval/run_confirmation.py --out eval/out/<이름>

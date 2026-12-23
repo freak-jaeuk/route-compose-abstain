@@ -8,6 +8,7 @@ LLM이 있으면 few-shot으로, 없거나 실패하면 규칙으로 폴백한�
 
 from __future__ import annotations
 
+import math
 import re
 
 from . import llm
@@ -53,7 +54,7 @@ def rule_route(q: str) -> tuple[str, float]:
     return top, min(0.55 + 0.15 * hit[top], 0.9)
 
 
-def llm_route(q: str) -> tuple[str, float]:
+def llm_route(q: str) -> tuple[str, float, int, int, str | None]:
     msgs = [{"role": "system", "content": _SYSTEM}]
     for u, a in _FEWSHOT:
         msgs += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
@@ -63,17 +64,20 @@ def llm_route(q: str) -> tuple[str, float]:
     route = j.get("route", "ABSTAIN")
     if route not in ROUTES:
         route = "ABSTAIN"
-    conf = float(j.get("conf", 0.5))
-    return route, max(0.0, min(1.0, conf)), res["tokens_in"], res["tokens_out"]
+    conf = float(j.get("conf", 0.5))   # 숫자가 아니면 ValueError·TypeError — route() 가 규칙으로 폴백한다
+    if not math.isfinite(conf):
+        raise ValueError(f"conf 가 유한한 수가 아니다: {conf}")
+    return route, max(0.0, min(1.0, conf)), res["tokens_in"], res["tokens_out"], res.get("model")
 
 
 def route(q: str, use_llm: bool = True) -> dict:
-    """반환 {route, conf, via, tokens_in, tokens_out}. LLM 실패 시 규칙 폴백."""
+    """반환 {route, conf, via, tokens_in, tokens_out}(via='llm' 이면 model 도). LLM 이 실패하거나 형식이 틀린 응답을
+    내면(conf 가 숫자가 아님 등) 규칙 폴백."""
     if use_llm and llm.ping():
         try:
-            r, c, ti, to = llm_route(q)
-            return {"route": r, "conf": c, "via": "llm", "tokens_in": ti, "tokens_out": to}
-        except llm.LLMError:
+            r, c, ti, to, model = llm_route(q)
+            return {"route": r, "conf": c, "via": "llm", "tokens_in": ti, "tokens_out": to, "model": model}
+        except (llm.LLMError, ValueError, TypeError):
             pass  # 폴백
     r, c = rule_route(q)
     return {"route": r, "conf": c, "via": "rules", "tokens_in": 0, "tokens_out": 0}

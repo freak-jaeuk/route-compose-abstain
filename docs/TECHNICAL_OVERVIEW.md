@@ -48,7 +48,7 @@ Answer              Demo: LLM answer from the evidence. Evaluation: verdict + he
 
 Each gate acts only when it is enabled. With a gate off, the query goes on: a router ABSTAIN is sent down the document path, an expired deadline skips the remaining legs and the run goes to the evidence gate with what it has, and without the evidence gate a run can answer with no evidence. The SQL tool also runs the privacy patterns itself before every query, so with the privacy gate off a matching question still gets no SQL result.
 
-The response of the demo API carries the question, route and route confidence, verdict, answer, abstain reason, confidence, cited source IDs, the evidence list, the elapsed time, and a disclaimer.
+The response of the demo API carries the question, route and route confidence, verdict, whether the answer is only the evidence list because the LLM was unreachable or gave a malformed reply (`degraded`), answer, abstain reason, confidence, cited source IDs, the evidence list, the elapsed time, and a disclaimer.
 
 **Planned, not built:** a separate Query Analyzer stage; decomposing COMPOSITE queries into sub-queries; a Verifier with a cross-source conflict check; the `CLARIFY` verdict; tool retries and fallback paths; a cost summary in the response.
 
@@ -226,10 +226,11 @@ built:    elapsed time ≥ 180 s before a leg starts → ABSTAIN(BUDGET_EXCEEDED
             (gate off: the remaining legs are skipped and the run goes to the evidence gate)
           router returns ABSTAIN, or confidence < 0.5 → ABSTAIN(LOW_ROUTER_CONFIDENCE)
           a leg finds nothing, a SQL question names no known disease and no grade but has a word ending
-            in a disease suffix, or a SQL tool error (SqlError) → ABSTAIN(that leg's reason code); other
-            unknown names are dropped
-          any other exception (document or graph tool, answer generation, an sqlite error while the SQL tool
-            loads its whitelist) → propagates; the API returns HTTP 500
+            in a disease suffix, or a SQL tool error (SqlError, including an sqlite error while the SQL tool
+            loads its whitelist or opens the store) → ABSTAIN(that leg's reason code); other unknown names
+            are dropped
+          answer generation fails or the LLM reply is malformed → the evidence list, marked degraded
+          an exception from the document or graph tool → propagates; the API returns HTTP 500
 planned:  step / token / per-tool limits → ABSTAIN(BUDGET_EXCEEDED)
           tool error → 1 retry → 1 fallback path → record the reason and stop
           numeric mismatch across sources → ABSTAIN(SOURCE_CONFLICT)
