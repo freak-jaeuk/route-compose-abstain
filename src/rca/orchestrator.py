@@ -101,12 +101,13 @@ _MEASURE = re.compile(r"사망|치명|발생률|유병률|발병률|감염률|�
 # 저장소에는 모든 환자를 합한 건수만 있다. 일부 집단(유입 경로·성별·연령…)의 건수를 물으면 전체 건수로 답하지 않는다
 _SUBSET = re.compile(r"해외\s*유입|국내\s*(?:발생|감염)|국외\s*(?:유입|감염)|외국인|내국인|남성|여성|남자|여자|어린이|"
                      r"영유아|유아|아동|신생아|영아|청소년|노인|고령자|고령층|성인|학생|유치원생|군인|장병|임신부|임산부|남녀|"
-                     r"소아(?!마비)|(?<!\d)\d{1,3}\s*세(?!종)|(?<!\d)[1-9]0\s*대")
+                     r"소아(?!마비)|(?<!\d)\d{1,3}\s*세(?!종)|(?<!\d)[1-9]0\s*대|(?:몇|\d)\s*마리")
 # 'X별'·'X 단위'의 X 가운데 저장소가 가진 집계 축(연도 × 시도). 다른 X(연령·월·시군구·보건소…)는 저장소에 없다
 _AXES = {"시도": "by_region", "광역시도": "by_region", "지역": "by_region",
          "연도": "by_year", "년도": "by_year", "연": "by_year", "년": "by_year", "연간": "by_year"}
 _NOT_AXIS = {"개", "차", "선", "판", "분", "감", "각", "유", "작"}   # 개별·차별·선별·판별·분별·감별·각별·유별·작별
-_BY_YEAR_W = re.compile(r"추이|추세|동향|변화|흐름|매년|매해|해마다|연도\s*마다|년도\s*마다|각\s*연도")
+_BY_YEAR_W = re.compile(r"추이|추세|동향|변화|흐름|매년|매해|해마다|연도\s*마다|년도\s*마다|각\s*연도|"
+                        r"어느\s*해(?![가-힣])|(?:가장|제일)\s*(?:많|적)[가-힣\s]{0,12}(?<![가-힣])(?:해|연도)(?:[는가를도의에엔인]|였)?(?![가-힣])")
 _BY_REGION_W = re.compile(r"각\s*(?:광역)?(?:시도|지역)|(?:시도|지역)\s*(?:마다|중|별?\s*순위)|어느\s*(?:시도|지역)|"
                           r"\d+\s*개\s*(?:시도|지역)|(?:가장|제일)\s*(?:많|적)[가-힣\s]{0,12}(?:시도|지역|곳)|"
                           r"(?:이상|이하|넘는|넘은|초과|미만)[가-힣\s]{0,8}(?:시도|지역)")
@@ -116,12 +117,13 @@ _RECENT = re.compile(r"최근\s*(\d{1,2})\s*(?:개\s*)?년")
 _BASE_YEAR = re.compile(r"(?:19|20)\d\d\s*년?\s*(?:도\s*)?기준")
 _RANGE = re.compile(r"(?:19|20)\d\d\s*년?\s*(?:도\s*)?(?:부터|에서|~|∼|〜|-|–|—)\s*(?:19|20)\d\d|"
                     r"(?:19|20)\d\d\s*년?\s*(?:과|와|및)\s*(?:19|20)\d\d\s*년?\s*사이")
-_OPEN = re.compile(r"(?:19|20)\d\d\s{0,3}년?\s{0,3}(?:도\s{0,3})?(?:이후|이전|이래|부터|까지|전(?:에|까지|부터)|후(?:에|로|부터)|"
+_OPEN = re.compile(r"(?:19|20)\d\d\s{0,3}년?\s{0,3}(?:도\s{0,3})?(?:이후|이전|이래|부터|까지|전(?:에|엔|의|까지|부터)|후(?:에|엔|의|로|부터)|"
                    r"~(?!\s{0,3}(?:19|20)\d\d))|이후|이전|이래|현재까지|지금까지")   # 연도가 하나일 때만 본다
 # 4자리 연도로 읽지 못하는 시간 표현: 두 자리 연도('23년), 상대 시점, 반기·분기·월·주차·계절, '최근'만
 _OTHER_TIME = re.compile(r"(?<!\d)\d{1,3}\s*년|재작년|작년|지난\s*해|올해|올\s*한\s*해|금년|전년|내년|상반기|하반기|분기|"
                          r"(?<!\d)\d{1,2}\s*월|이번\s*달|지난\s*달|\d{1,2}\s*주\s*차|"
                          r"(?<![가-힣])(?:봄|여름|가을|겨울|환절기|연말|연초)|하절기|동절기|장마철|추석|설날|명절|연휴|방학|년대|"
+                         r"(?<=년)\s{0,2}(?:초|말|상순|중순|하순|초반|중반|후반|전반)(?:에|엔|의|까지|부터|쯤|경)(?:[는은도만])?(?![가-힣])|"   # '2024년 초에'
                          r"제\s*\d+\s*주|(?<![가-힣])(?:초|말|상순|중순|하순|초반|중반|후반|전반)(?![가-힣])|최근")
 _KIWI = None
 
@@ -424,10 +426,10 @@ def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
     """근거로 답변 생성 + 자기 신뢰도. LLM 에 닿지 못하거나 형식이 틀린 응답(answer 가 빈 문자열이거나 문자열이 아님,
     supported 가 true/false(불리언 또는 그 문자열)가 아님, confidence 가 0~1 의 수(불리언·문자열 제외)가 아님 —
     빠진 것도 틀린 것이다)을 받으면 근거를 나열하고, 그 답을 trace(kind='fallback' 줄)와 st.degraded 에 표시한다.
-    supported=false 면 confidence 는 0.1 이다. 문서 근거는 앞 300자만 넣고, SQL 근거(행이 많아야 20개)와 그래프 근거(조문
-    경로 목록)는 다 넣는다."""
-    ev = "\n".join(f"[{e['source_type']}] {e.get('article_no','') or e['source_id']}: "
-                   f"{e['text'][:300] if e['source_type'] == 'document' else e['text']}" for e in st.evidence)
+    supported=false 면 confidence 는 0.1 이다. 근거는 자르지 않고 다 넣는다(조문 청크는 길어야 1,200자 남짓, SQL 은 20행):
+    앞 300자만 넣었을 때는 제11조의 신고 기한(598자째)이 빠져 '근거에 없다'고 답했다."""
+    ev = "\n".join(f"[{e['source_type']}] {e.get('article_no','') or e['source_id']}: {e['text']}" for e in st.evidence)
+    asked = re.sub(r"(조(?:\s*의\s*\d+)?)\s*의\s*(?=제?\s*\d+\s*[항호](?!목))", r"\1 ", st.question)   # '제49조의 1항'이라고 적으면 근거에 없는 조문으로 읽는다(6번 가운데 6번, '의'를 빼면 0번)
 
     def fallback(why: str) -> tuple[str, float]:
         with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="fallback") as rec:
@@ -443,11 +445,11 @@ def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
          "근거에 없는 내용은 지어내지 말고, 부족하면 그렇다고 말하라. "
          "이 답변은 의료·법률 자문이 아니다. "
          'JSON만 출력: {"answer":"...","supported":true/false,"confidence":0~1}'},
-        {"role": "user", "content": f"질문: {st.question}\n\n근거:\n{ev}"},
+        {"role": "user", "content": f"질문: {asked}\n\n근거:\n{ev}"},
     ]
     try:
         with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="llm") as rec:
-            res = llm.chat_json(msgs, max_tokens=800)
+            res = llm.chat_json(msgs, max_tokens=2000)   # 조문을 통째로 넣은 뒤로 800 이면 추론만 하다 끊기는 일이 있었다(116번 가운데 8번)
             rec["tokens_in"], rec["tokens_out"] = res["tokens_in"], res["tokens_out"]
             rec["model"] = res.get("model")
             j = res["json"]
@@ -614,6 +616,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
         ("2023년 경기 광명시 수두 발생 건수", True, None), ("2023년 해운대구 수두 발생 건수", True, None),
         ("2023년 수두 발생 건수를 연령별로 보여줘", True, None),
         ("2023년 수두 월별 발생 건수", True, None), ("작년 수두 발생 건수", True, None),
+        ("2023년 초에 수두 발생 건수", True, None), ("2023년 말까지 수두 발생 건수", True, None), ("2023년 수두에 걸린 개는 몇 마리 발생했나", True, None),
         ("'23년 수두 발생 건수", True, None), ("2023년 상반기 수두 발생 건수", True, None),
         # 시도: 이어 붙은 조사, 구분 기호, 붙여 쓴 시도, 조사 없는 목록 — 읽지 못한 시도 낱말은 버리지 않고 거절한다
         ("2022년 부산에서도 수두 발생 건수", False, ("수두", 2022, 2022, ["부산"], "sum")),
@@ -724,6 +727,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
         "2022년 수두 발생 건수를 서울과 부산으로 나눠 보여", "시도 목록 한가운데서 잘랐다"
     p = parse_question("2022년 몇 명이었는지 알려줘", aliases, kw, "수두 사망자의 감염병 급을 설명하고 2022년 몇 명이었는지 알려줘")
     assert p.unresolved, "질문 전체의 측정값(사망)을 버리고 빌려 온 병의 건수로 답했다"
+    assert not _OTHER_TIME.search("2023년 말라리아"), "'말라리아'의 말은 연말이 아니다"
     p = parse_question("발생 건수도 알려줘", aliases, kw, "2022년 상반기 수두 신고 기준을 설명하고 발생 건수도 알려줘")
     assert p.unresolved, "빌려 온 연도에 붙은 시간 표현(상반기)을 버렸다"
 
@@ -798,19 +802,21 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
                                                                                   "confidence": 0.5}, None),
                ({"answer": "\ud800", "supported": True, "confidence": 0.9}, None),
                ({"answer": "a", "supported": "\ud800", "confidence": 0.9}, None)]
+    asked: list = []
     for reply, want in replies:
         with tempfile.TemporaryDirectory() as d, mock.patch.object(llm, "ping", lambda timeout=5: True), \
-                mock.patch.object(llm, "chat_json", lambda m, **kw: {"json": reply, "tokens_in": 1, "tokens_out": 1}):
-            st = RunState(run_id="t", qid="q", question="q", system="proposed")
+                mock.patch.object(llm, "chat_json", lambda m, **kw: asked.append(m[1]["content"]) or {"json": reply, "tokens_in": 1, "tokens_out": 1}):
+            st = RunState(run_id="t", qid="q", question="제60조의2의 2항, 제18조의3항, 제42조의2 3항, 제2조의 뜻", system="proposed")
             st.evidence.append({"source_type": "sql", "source_id": "t", "text": "x" * 400})
             st.evidence.append({"source_type": "graph", "source_id": "g", "text": "y" * 400})
-            st.evidence.append({"source_type": "document", "source_id": "d", "text": "z" * 400})
+            st.evidence.append({"source_type": "document", "source_id": "d", "text": "z" * 1200})
             tr = Tracer(Path(d) / "t.jsonl")
             with tr.query("q"):
                 a, c = _generate(st, tr)
             got = (a, c, st.degraded)
             assert got == want if want else (st.degraded and a == "근거:\n[sql] t: " + "x" * 400 + "\n[graph] g: " + "y" * 400
-                                             + "\n[document] d: " + "z" * 300), (reply, got)
+                                             + "\n[document] d: " + "z" * 1200), (reply, got)
             steps = [json.loads(x) for x in tr.path.read_text(encoding="utf-8").split("\n") if x]   # LLM 줄이 남는다
             assert any(x["tool"] == "generate_answer" and x.get("kind") == "llm" for x in steps), (reply, steps)
+    assert {x.split("\n")[0] for x in asked} == {"질문: 제60조의2 2항, 제18조 3항, 제42조의2 3항, 제2조의 뜻"}, asked[0]
     print(f"orchestrator.py self-check OK — 파서 탐침 {len(C)}개, 복합 질문 11개, SQL 근거 7개, 답변 형식 {len(replies)}개")

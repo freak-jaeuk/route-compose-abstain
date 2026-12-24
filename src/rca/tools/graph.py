@@ -33,15 +33,16 @@ T2 = ("MATCH (d:DiseaseType {name:$name})-[:DEFINED_IN]->(a:Article) "
 T3 = ("MATCH (e:Article)-[:DELEGATES_TO]->(a:Article {no:$no}) "
       "RETURN a.no, a.title, e.no, e.title ORDER BY e.no")
 
-ARTICLE_RE = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?")
-# 저장소 이름에서 유도하지 못하는 통칭(음역·옛 이름). 닫힌 목록
-COMMON_NAMES = {"메르스": "중동호흡기증후군(MERS)", "사스": "중증급성호흡기증후군(SARS)", "원숭이두창": "@엠폭스",
-                "MPOX": "@엠폭스"}
+ARTICLE_RE = re.compile(r"제\s*(\d+)\s*조(?:\s*의\s*(\d+)(?!\d|\s*[항호](?!목)))?")   # '제18조의 3항'은 제18조의3 이 아니다
+# 저장소 이름에서 유도하지 못하는 통칭(음역·옛 이름). 닫힌 목록이다. 이름은 compact 로 견준다
+COMMON_NAMES = {"메르스": "중동호흡기증후군(MERS)", "사스": "중증급성호흡기증후군(SARS)", "원숭이두창": "엠폭스", "MPOX": "엠폭스",
+                "볼거리": "유행성이하선염", "소아마비": "폴리오", "유행성출혈열": "신증후군출혈열", "천연두": "두창", "흑사병": "페스트",
+                "지카": "지카바이러스감염증", "에볼라": "에볼라바이러스병", "Q열": "큐열", "에이즈": "후천성면역결핍증(AIDS)", "독감": "인플루엔자"}
 _GLUE = "와과및년"   # 이 글자 바로 뒤에 붙여 쓴 병 이름은 따로 쓴 이름이다('수두와홍역', '2023년수두')
 # 세 글자 이하 한글 표기 바로 뒤에 붙어도 같은 병인 말: 조사와 '환자·발생·감염…'('수두환자', '홍역은', '탄저균'). 다른
 # 말이 붙으면 다른 낱말이다('수두룩', '사스코로나바이러스')
 _AFTER = re.compile(r"(?:은|는|이|가|을|를|의|에|에서|에게|와|과|도|만|으로|로|까지|부터|이나|나|랑|이랑|하고|처럼|보다|"
-                    r"란|이란|라는|이라는|등|및|환자|감염|감염증|발생|확진|사례|건수|접종|백신|예방|신고|진단|유행|관리|"
+                    r"란|이란|라는|이라는|이?(?:라서|라고|라던|라면|라|래요|래|야|고|며|면|죠|지|지만|네)|인|인지|이에|예|에요|입니다|입니까|였|이었|는데|던데|데|요|등|및|환자|감염|감염증|발생|확진|사례|건수|접종|백신|예방|신고|진단|유행|관리|"
                     r"병원체|병|균|바이러스)*")
 
 
@@ -69,7 +70,7 @@ def disease_forms(names) -> list[tuple[str, str]]:
             out.append((ab, n))
             if n.endswith("감염증"):
                 out.append((f"{ab} 감염증", n))
-    return out + [(k, v) for k, v in COMMON_NAMES.items() if v in names]
+    return out + [(k, n) for k, v in COMMON_NAMES.items() for n in sorted(names) if compact(n) == compact(v)]
 
 
 def disease_aliases(names) -> dict[str, str | None]:
@@ -90,30 +91,33 @@ def _alias_re(k: str) -> re.Pattern:
     return re.compile(r"[\s@·ㆍ-]*".join(map(re.escape, k)) if len(k) >= 4 else re.escape(k), re.I)
 
 
-def find_diseases(question: str, aliases: dict[str, str | None]) -> tuple[set, bool]:
-    """질문에 든 병 이름 → (이름 집합, 모호한 표기가 있었나). 겹치는 표기는 긴 것만 센다('B형간염' 안의 '형간염' 따위).
+def disease_spans(question: str, aliases: dict[str, str | None]) -> list[tuple[int, int, str | None]]:
+    """질문에 든 병 이름의 (시작, 끝, 이름). 이름 None 은 모호한 표기다. 겹치는 표기는 긴 것만 센다('B형간염' 안의 '형간염' 따위).
     다른 낱말 안에 든 표기(바로 앞이 한글·영문이고 _GLUE 가 아님: '원숭이두창'이 아닌 낱말 안의 '두창', '텍사스'의
     '사스'), 영문 약어 뒤에 숫자나 '-영문'이 붙은 것('SARS-CoV-2'), 세 글자 이하 표기 뒤에 _AFTER 가 아닌 한글이 붙은 것
     ('수두증'·'수두룩'·'사스코로나바이러스')은 병 이름으로 세지 않고 모호하다고
     표시한다 — 그 낱말을 버린 채 답하지 않게. 영어 낱말 안의 영문 약어('increase' 안의 CRE)는 아예 세지 않는다."""
     spans = sorted(((m.start(), m.end(), k) for k in aliases for m in _alias_re(k).finditer(question)),
                    key=lambda x: (x[0] - x[1], x[0]))   # 긴 것 먼저
-    taken, names, ambiguous = [], set(), False
+    taken = []
     for a, b, k in spans:
         prev, nxt = question[a - 1] if a else "", question[b:b + 1]
         if k.isascii() and (re.match(r"[A-Za-z]", prev) or re.match(r"[A-Za-z]", nxt)):
             continue   # 영어 낱말 안의 약어('increase' 안의 CRE)는 병 이름이 아니다
-        if any(a < y and x < b for x, y in taken):
+        if any(a < y and x < b for x, y, _ in taken):
             continue
-        taken.append((a, b))
         tail = re.match(r"[가-힣]*", question[b:]).group(0)
-        if (aliases[k] is None or (re.match(r"[가-힣A-Za-z]", prev) and prev not in _GLUE)
-                or (k[-1:].isascii() and re.match(r"[0-9]|-[A-Za-z]", question[b:b + 2]))   # SARS-CoV-2, SARS2
-                or (len(k) <= 3 and tail and not _AFTER.fullmatch(tail))):   # 수두증·수두룩·사스코로나바이러스
-            ambiguous = True
-        else:
-            names.add(aliases[k])
-    return names, ambiguous
+        other = ((re.match(r"[가-힣A-Za-z]", prev) and prev not in _GLUE)
+                 or (k[-1:].isascii() and re.match(r"[0-9]|-[A-Za-z]", question[b:b + 2]))   # SARS-CoV-2, SARS2
+                 or (len(k) <= 3 and tail and not _AFTER.fullmatch(tail)))   # 수두증·수두룩·사스코로나바이러스
+        taken.append((a, b, None if other else aliases[k]))
+    return taken
+
+
+def find_diseases(question: str, aliases: dict[str, str | None]) -> tuple[set, bool]:
+    """질문에 든 병 이름 → (이름 집합, 모호한 표기가 있었나)."""
+    got = {n for *_, n in disease_spans(question, aliases)}
+    return got - {None}, None in got
 
 
 class GraphAgent:

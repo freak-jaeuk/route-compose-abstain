@@ -85,7 +85,7 @@ python scripts/build_graph.py           # knowledge graph (builds next to the ol
 HF_HUB_OFFLINE=0 python src/rca/tools/docs.py
 
 # 2) Demo server (the LLM is an OpenAI-compatible endpoint, default http://localhost:30070/v1)
-#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list (document chunks cut at 300 characters), not generated text;
+#    Without a reachable LLM the router falls back to rules, and an answer is its evidence list, not generated text;
 #    the response marks such an answer with "degraded": true. Only JSON requests (Content-Type: application/json) from this site are accepted,
 #    and the Host must be in RCA_ALLOWED_HOSTS (comma-separated host names without a port, default localhost,127.0.0.1).
 #    A question longer than 1,000 characters gets HTTP 422.

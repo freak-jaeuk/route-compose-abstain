@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -38,21 +39,24 @@ RERANK_MODEL = "dragonkue/bge-reranker-v2-m3-ko"
 
 _embedder = None
 _reranker = None
+_loading = threading.Lock()   # 데모 서버는 요청마다 스레드가 다르다: 첫 검색 둘이 모델을 함께 올리면 torch 가 죽는다(meta tensor)
 
 
 def _emb_model():
     global _embedder
-    if _embedder is None:
-        from sentence_transformers import SentenceTransformer
-        _embedder = SentenceTransformer(EMB_MODEL, device=_DEVICE)
+    with _loading:
+        if _embedder is None:
+            from sentence_transformers import SentenceTransformer
+            _embedder = SentenceTransformer(EMB_MODEL, device=_DEVICE)
     return _embedder
 
 
 def _rerank_model():
     global _reranker
-    if _reranker is None:
-        from sentence_transformers import CrossEncoder
-        _reranker = CrossEncoder(RERANK_MODEL, device=_DEVICE)
+    with _loading:
+        if _reranker is None:
+            from sentence_transformers import CrossEncoder
+            _reranker = CrossEncoder(RERANK_MODEL, device=_DEVICE)
     return _reranker
 
 
@@ -173,7 +177,8 @@ class DocAgent:
 
         # cross-encoder rerank
         pairs = [(query, self.chunks[i]["text"]) for i in top]
-        scores = _rerank_model().predict(pairs, show_progress_bar=False)
+        # 넷씩: 길이가 다른 후보를 크게 묶으면 짧은 글까지 긴 글 길이로 채워 센다(CPU 시간 1300초 → 507초, 점수 차 3e-6 이하)
+        scores = _rerank_model().predict(pairs, batch_size=4, show_progress_bar=False)
         order = np.argsort(-np.asarray(scores))[:k]
 
         out = []
@@ -188,6 +193,26 @@ class DocAgent:
                         "score": round(sc, 4), "span": [0, len(c["text"])],
                         "source_id": c["chunk_id"]})
         return out
+
+
+def _selfcheck_loading() -> None:
+    """여러 스레드가 첫 검색을 함께 해도 모델은 한 번씩만 올린다."""
+    import sys
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from unittest import mock
+
+    made = []
+
+    class Slow:
+        def __init__(self, *a, **kw):
+            time.sleep(0.05)
+            made.append(self)
+    with mock.patch.dict(sys.modules, sentence_transformers=SimpleNamespace(SentenceTransformer=Slow, CrossEncoder=Slow)), \
+            mock.patch(f"{__name__}._embedder", None), mock.patch(f"{__name__}._reranker", None), ThreadPoolExecutor(4) as ex:
+        got = list(ex.map(lambda f: f(), [_emb_model, _emb_model, _rerank_model, _rerank_model]))
+    assert len(made) == 2 and got[0] is got[1] and got[2] is got[3], f"모델을 {len(made)}번 올렸다"
 
 
 def _selfcheck_cache() -> None:
@@ -352,6 +377,7 @@ def _selfcheck_cache() -> None:
 
 
 if __name__ == "__main__":
+    _selfcheck_loading()
     _selfcheck_cache()
     agent = DocAgent()
     print(f"색인: {len(agent.chunks)}청크, emb {agent.emb.shape}")
