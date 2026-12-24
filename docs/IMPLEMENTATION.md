@@ -2,7 +2,7 @@
 
 This document covers **only what actually runs in the repository today**. For design intent see [ARCHITECTURE_v1.md](../ARCHITECTURE_v1.md); for a technical overview see [TECHNICAL_OVERVIEW.md](TECHNICAL_OVERVIEW.md).
 
-- **about 10,000 lines** of Python (`src/rca` about 2,300 · `scripts` about 900 · `eval` about 7,200 — `eval` is more than two thirds of these lines)
+- **about 13,800 lines** of Python (`src/rca` about 4,200 · `scripts` about 1,100 · `eval` about 8,500 — `eval` is about three fifths of these lines)
 - Domain: **infectious disease** (KDCA incidence statistics + 감염병예방법 (the Infectious Disease Control and Prevention Act) + a rule-extracted knowledge graph)
 - Three stores, three agents, the orchestrator, and FastAPI run on real data. The LLM is called only by the demo server (routing and answer text) and by the `llm.py`/`router.py` self-checks when an endpoint is up; the evaluation harness runs without it
 

@@ -76,7 +76,8 @@ python scripts/build_graph.py           # knowledge graph (builds next to the ol
 # the agents stop at start when one is missing):
 #   python scripts/build_document_chunks.py --out data_v2/documents/law_chunks.jsonl
 #   python scripts/build_graph.py --out data_v2/graph/idc.kuzu        # a file path, not a folder
-#   (--out must name a file called law_chunks.jsonl or idc.kuzu; anything else, and any existing folder or link, is refused)
+#   (--out must name a file called law_chunks.jsonl or idc.kuzu, otherwise nothing is written. build_graph.py
+#   also refuses an existing folder or link; build_document_chunks.py follows a link and checks and rewrites its target)
 #   mkdir -p data_v2/structured && cp data/structured/kdca.db data_v2/structured/
 #   RCA_DATA_DIR=data_v2 PYTHONPATH=src python eval/run_eval.py --out eval/out/run_v2
 # First run only: download the embedding and reranker models through the document agent's self-check.
