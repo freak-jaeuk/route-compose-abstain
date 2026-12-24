@@ -72,6 +72,7 @@ eval/
 ├── qa/multi_dev.jsonl      77 multi-part development questions (answers filled in and checked by qa/multi_gold.py)
 ├── run_multi.py            compares the rule engine, one agent and the agent team on multi-part questions (needs an LLM server)
 ├── score_multi.py          scores the evidence of each part of a multi-part question
+├── bench_llm_backend.py    speed of two OpenAI-compatible servers on the demo's own prompts
 └── analyze.py              metrics for the stub demo's traces only
 ```
 
