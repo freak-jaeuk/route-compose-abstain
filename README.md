@@ -24,6 +24,10 @@ A third outcome, `CLARIFY`, is defined in the state model but not implemented.
 
 The pipeline runs as a LangGraph `StateGraph` (`src/rca/workflow.py`). The abstention gates are deterministic code nodes, not LLM decisions, and every leg checks the 180-second deadline before it starts. The plain loop it was ported from (`run_query` in `src/rca/orchestrator.py`) stays as the reference engine (`--engine loop` for the runners, `RCA_ENGINE=loop` for the demo server); the two gave the same verdicts and the same trace lines on the 7,130 runs in `eval/runs/`, `eval/runs_confirmation/` and `eval/go_no_go/runs_v1/` when the port was made, and give them on 3,480 scripted runs (174 scripts × 10 gate sets × answer generation on and off, `python -m rca.workflow`).
 
+Two more engines, `multi` and `single` (`src/rca/multi.py`), let an LLM call the tools for questions with several parts. In `multi` a supervisor agent hands the parts to three specialist agents (statistics, law, relations); `single` is one agent with all three tools, the baseline; the team has not been shown to do better than it ([limits](docs/IMPLEMENTATION.md#7-limitations-honestly)). The privacy screen, the look-ups, the check that every part has its evidence, and the limits stay in code that the LLM cannot skip: if one part has no evidence, the whole question is refused ([how it works](docs/IMPLEMENTATION.md#35-llm-agents-multipy)). The committed evaluation below does not cover them.
+
+The default engine:
+
 ```mermaid
 graph TD;
 	__start__([start]) --> privacy_gate;
@@ -91,6 +95,9 @@ HF_HUB_OFFLINE=0 python src/rca/tools/docs.py
 #    A question longer than 1,000 characters gets HTTP 422.
 PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 #   → http://localhost:8000  (single-page UI)
+#    RCA_ENGINE=multi (or single) runs the LLM agents instead. They need a server with tool calling, for example
+#      vllm serve openai/gpt-oss-20b --reasoning-parser openai_gptoss --enable-auto-tool-choice --tool-call-parser openai
+#    and do not fall back to rules: without the server a question gets HTTP 503.
 
 # 3) Evaluation: 60 items × 6 conditions (abstention ON/OFF + 4 leave-one-out).
 #    No LLM is called: rule router, answer generation off.
@@ -105,11 +112,14 @@ PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 PYTHONPATH=src python eval/run_eval.py --out eval/out/run1
 python eval/analyze_eval.py eval/out/run1   # with no argument it reads the committed eval/runs/
 
+# 4) Rule engine, one LLM agent and the agent team on multi-part questions (needs the same server; not part of the committed evaluation).
+PYTHONPATH=src python eval/run_multi.py --out eval/out/multi1
+
 # check_paper_numbers.py needs only committed files (traces, gold labels, analysis JSONs). Checks that
 # need locally built data (the structured store and document chunks, the raw statistics CSVs) are
 # reported as skipped when those files are absent. CI (.github/workflows/checks.yml) runs it on every
 # push and pull request, together with make_results.py --check, the self-checks of src/rca/state.py,
-# src/rca/trace.py and src/rca/tools/sql.py, and a byte-compile of src/, eval/ and scripts/.
+# src/rca/trace.py, src/rca/tools/sql.py, eval/score_multi.py and eval/run_multi.py, and a byte-compile of src/, eval/ and scripts/.
 python eval/check_paper_numbers.py
 ```
 
@@ -216,7 +226,7 @@ leave-one-out gives it the opposite sign (+0.014).
 
 ## Notice
 
-The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git); a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. Nothing is sent to a tracing service: the LangGraph engine ignores LangSmith settings in the environment. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is.
+The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git); a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. Nothing is sent to a tracing service: the LangGraph engine ignores LangSmith settings in the environment. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is. The engines `multi` and `single` send it the question, its parts and what the tools found.
 Statute full texts are not redistributed but reproduced via `scripts/fetch_law.py` (source: 법제처 / Ministry of Government Legislation, KOGL).
 
 ## License

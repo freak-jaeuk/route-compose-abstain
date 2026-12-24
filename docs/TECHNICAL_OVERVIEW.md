@@ -254,7 +254,7 @@ planned:  step / token / per-tool limits → ABSTAIN(BUDGET_EXCEEDED)
 
 The budget decision lives in exactly one function (`Budget.exhausted`) and means "can the next call be started?" It is checked before each leg; a running leg is not interrupted. The step, token and per-tool limits are defined there, but the orchestrator never records the executed steps, so only the deadline can trigger. The plan has at most two legs, so there is no loop to bound.
 
-Honestly: this is planned orchestration (a fixed plan per route) with no recovery loop, not an autonomous multi-agent system in which the agent freely chooses its own tools. A ReAct-style baseline with free tool selection was planned and not built.
+Honestly: the default engine is planned orchestration (a fixed plan per route) with no recovery loop, not an autonomous multi-agent system. Two later engines let an LLM choose the tools in a bounded loop: `multi` (a supervisor and three specialist agents) and `single` (one agent with all tools). In them the step, token and per-tool limits are enforced, and the gates are still code. They are described in [IMPLEMENTATION.md](IMPLEMENTATION.md) §3.5 and are not part of the committed evaluation.
 
 ---
 
@@ -303,14 +303,14 @@ A condition is the set of enabled abstention gates, passed to `run_query`. The e
 | Layer | Technology | Why |
 |---|---|---|
 | Language·API | Python 3.11, FastAPI, Pydantic v2 | A wrong verdict, route or reason code assigned to the state model fails immediately (Literal + validate_assignment); items appended to its evidence and cited lists are not checked |
-| Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`; a fixed plan per route), with the plain loop `run_query` kept as the reference engine | Explicit control over abstention: the gates are deterministic code nodes, and both engines give the same results. Only the 180-second deadline is enforced, and there are no retries |
+| Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`; a fixed plan per route), with the plain loop `run_query` kept as the reference engine | Explicit control over abstention: the gates are deterministic code nodes, and both engines give the same results. Only the 180-second deadline is enforced, and there are no retries. LLM agents (LangChain `create_agent` inside a `StateGraph`, `src/rca/multi.py`) are a separate choice of engine |
 | Structured | SQLite (read-only) | Embedded; `sql.py` is SQLite-only, so a server database would need a new connector |
 | Vector | NumPy, in memory (213 × 1024 float32, cached in one `<chunk file>.emb.npz` per chunk file with the per-chunk text sha256 and the model name) | 213 chunks need no vector database. The documented server command runs one Uvicorn worker, so one process holds the models and writes the trace file |
 | Graph | Ladybug (embedded openCypher) | Kùzu upstream archived (2025-10) → successor fork. No server required |
 | Embedding | BGE-m3-ko | Korean dense retrieval (CPU by default; `RCA_DEVICE` overrides) |
 | Lexical search | bm25s + kiwipiepy | A Korean morphological tokenizer is mandatory |
 | Reranker | bge-reranker-v2-m3-ko | Korean cross-encoder |
-| LLM | vLLM gpt-oss-20b (OpenAI-compatible), demo server and self-checks only | Local serving. No API key is sent, so a hosted API that requires one does not work (see the README for the other requirements) |
+| LLM | vLLM gpt-oss-20b (OpenAI-compatible); demo server, agent engines and self-checks | Local serving. No API key is sent, so a hosted API that requires one does not work (see the README for the other requirements) |
 | Deployment | Planned, not built (HuggingFace Spaces, Docker SDK) | — |
 | Instrumentation | JSONL + pure Python | Append-only, git-diffable. No DB needed at this scale (60-, 100- and 150-item sets × at most 33 configurations) |
 
@@ -328,7 +328,7 @@ Three answers to "so what makes this different from ordinary RAG?":
 
 ## 14. Limitations (honestly)
 
-- It is planned orchestration, not an autonomous multi-agent system; the ReAct baseline was planned and not built.
+- The default engine, and the committed evaluation, is planned orchestration, not an autonomous multi-agent system. The LLM agent engines (IMPLEMENTATION.md §3.5) came later; their limits are in IMPLEMENTATION.md §7.
 - Decree-to-Act links (`DELEGATES_TO`) are the largest edge type of the graph (168 of 303); they are citations, not checked to be delegations, and citations within one statute are not extracted.
 - Answer content is not scored: the evaluation generates no answer text, and EM/F1 and manual scoring are not built.
 - Domain independence is not tested: the system has run on one domain only, and its rules are written for that domain.

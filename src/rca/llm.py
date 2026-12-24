@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.request
 
 BASE = os.environ.get("RCA_LLM_BASE", "http://localhost:30070/v1")
@@ -26,26 +27,35 @@ class LLMError(Exception):
 
 
 def chat(messages: list[dict], max_tokens: int = 512, temperature: float = 0.0,
-         timeout: int = 60) -> dict:
+         timeout: float = 60, **extra) -> dict:
     """단일 호출. 반환 {content, tokens_in, tokens_out, model}. 실패와 형식이 틀린 응답(본문에 짝 없는 서로게이트가 든
     것도)은 LLMError — 그 오류 글도 UTF-8 로 쓸 수 있다(답변 생성이 trace 에 적는다). model 은 응답이 밝힌 모델 이름
     (없거나 문자열이 아니거나 짝 없는 서로게이트가 들면 None) — trace 에 실제로 돈 모델을 적는다."""
     body = json.dumps({"model": MODEL, "messages": messages,
-                       "temperature": temperature, "max_tokens": max_tokens}).encode()
+                       "temperature": temperature, "max_tokens": max_tokens, **extra}).encode()
     req = urllib.request.Request(f"{BASE}/chat/completions", data=body,
                                  headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            d = json.load(r)
+            end, buf = time.monotonic() + timeout, b""
+            while part := r.read1(1 << 16):   # timeout 은 읽기 한 번의 한도다: 조금씩 끝없이 보내는 응답은 여기서 끊는다
+                buf += part
+                if time.monotonic() > end or len(buf) > 2_000_000:
+                    raise TimeoutError("응답이 너무 늦거나 길다")
+            d = json.loads(buf)
     except Exception as e:  # noqa: BLE001
         raise LLMError(f"LLM 호출 실패: {e}") from e
     try:   # choices 가 없거나 비었거나, message·usage 가 null 이거나, content 가 문자열이 아니거나, 토큰 수가 수가 아닌 응답
-        msg = d["choices"][0]["message"]
+        msg, finish = d["choices"][0]["message"], d["choices"][0].get("finish_reason")
         usage = d.get("usage") or {}
         content, model = (msg.get("content") or "").strip(), d.get("model")
+        for c in msg.get("tool_calls") or []:   # 도구 이름과 번호는 trace 와 다음 요청에 그대로 적힌다. 인자는 부르는 쪽이 읽는다
+            if any(not isinstance(x, str) or _SURROGATE.search(x) for x in (c["function"].get("name") or "", c.get("id") or "", c["function"].setdefault("arguments", ""))):
+                raise TypeError("도구 호출의 모양이 틀렸다")
+        finish = finish if isinstance(finish, str) and not _SURROGATE.search(finish) else None
         if _SURROGATE.search(content):
             raise ValueError("본문에 짝 없는 서로게이트가 있다")
-        return {"content": content,
+        return {"content": content, "message": msg, "finish": finish,
                 "tokens_in": int(usage.get("prompt_tokens") or 0),   # null 은 0
                 "tokens_out": int(usage.get("completion_tokens") or 0),
                 "model": model if isinstance(model, str) and not _SURROGATE.search(model) else None}

@@ -40,5 +40,7 @@ jobs:
           check "state self-check" python -m rca.state
           check "trace self-check" python -m rca.trace
           check "sql self-check" python -m rca.tools.sql
+          check "multi-part scorer" python eval/score_multi.py
+          check "multi-part runner" python eval/run_multi.py --selftest
           check "byte-compile" python -m compileall -q src eval scripts
           exit $fail

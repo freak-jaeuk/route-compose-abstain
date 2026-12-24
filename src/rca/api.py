@@ -8,7 +8,8 @@ trace 의 backbone 은 비워 두고, LLM 응답을 쓴 줄(라우터·답변 �
 없는 응답(JSON 이 아님 등)은 model 없이 토큰 0 으로 남는다(라우터는 규칙 폴백 줄 — 형식이 틀린 응답도 같다, 답변
 생성은 ok=false 인 llm 줄). LLM 에 닿지 못해 근거 나열로 대신한 답은 응답과 _run 줄의 degraded=true 로 표시한다.
 엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서). 실행판은 RCA_ENGINE(graph 기본 = LangGraph StateGraph,
-loop = 반복문 기준판)이고 _run 줄의 engine 에 적힌다.
+loop = 반복문 기준판, multi = LLM 감독과 담당 셋, single = LLM 에이전트 하나)이고 _run 줄의 engine 에 적힌다. multi·single 은
+LLM 이 있어야 한다: 서버에 닿지 못하면 503, use_llm=false 면 422 이다(규칙판으로 조용히 바뀌지 않는다).
 
 다른 사이트에서 보낸 요청은 받지 않는다: /query 는 Content-Type 이 application/json 인 요청만 받고(415), 브라우저가
 다른 사이트라고 밝힌 요청(Sec-Fetch-Site·Origin)과 읽을 수 없는 Origin('http://[' 등)은 거부한다(403). Host 는
@@ -38,6 +39,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from .llm import LLMError
 from .orchestrator import Agents, get_engine
 from .trace import Tracer
 
@@ -59,7 +61,7 @@ app.add_middleware(TrustedHostMiddleware,
                    allowed_hosts=[h.strip() for h in os.environ.get("RCA_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
                                   if h.strip()])
 TRACE = Path(__file__).resolve().parents[2] / "data/runs/api.jsonl"   # 저장소 기준(.gitignore 의 data/runs/)
-ENGINE = os.environ.get("RCA_ENGINE", "graph")   # graph = LangGraph StateGraph, loop = 반복문 기준판(같은 결과)
+ENGINE = os.environ.get("RCA_ENGINE", "graph")   # graph = LangGraph StateGraph, loop = 반복문 기준판(같은 결과), multi·single = rca.multi
 
 
 def same_site_json(request: Request) -> None:
@@ -87,6 +89,12 @@ async def invalid_body(request: Request, exc: RequestValidationError) -> JSONRes
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors(), exclude={"input"})})
 
 
+@app.exception_handler(LLMError)
+async def no_llm(request: Request, exc: LLMError) -> JSONResponse:
+    """multi·single 에서만 온다. graph·loop 는 LLM 이 없으면 규칙 라우팅과 근거 나열로 대신한다."""
+    return JSONResponse(status_code=503, content={"detail": "LLM 서버에 닿지 않는다"})
+
+
 class Q(BaseModel):
     question: str = Field(max_length=1000)   # 긴 입력으로 정규식·질문 분리가 오래 돌며 서버를 붙잡지 않게(넘으면 422)
     use_llm: bool = True
@@ -94,6 +102,8 @@ class Q(BaseModel):
 
 @app.post("/query", dependencies=[Depends(same_site_json)])
 def query(q: Q) -> dict:
+    if ENGINE in ("multi", "single") and not q.use_llm:
+        raise HTTPException(422, f"실행판 {ENGINE} 은 LLM 이 있어야 한다(use_llm=false 를 받지 않는다)")
     _state["n"] += 1   # /health 의 요청 수일 뿐 — qid 는 재기동해도 겹치지 않게 따로 만든다
     qid = f"api_{uuid.uuid4().hex[:12]}"
     # 요청당 Tracer 인스턴스 → 동시 요청의 step 번호가 섞이지 않는다(단일 writer 계약).
@@ -161,6 +171,7 @@ async function go(){
  try{
   const r=await fetch('/query',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({question:q})});
   const d=await r.json();
+  if(!r.ok)throw typeof d.detail==='string'?d.detail:'HTTP '+r.status;
   const ab=d.verdict!=='ANSWER';
   out.innerHTML=`<div class=card>
    <span class="tag ${ab?'abstain':''}">${d.verdict}</span>
@@ -295,5 +306,13 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
         assert len({x["qid"] for x in done}) == len(done) == 8, [x["qid"] for x in done]   # 받은 요청 4개 × 기동 2번
         assert all(x["degraded"] is True and x["backbone"] is None for x in done), done[0]
         assert not any(Path(d).glob("data")), "기동한 폴더 아래에 trace 를 만들었다"
+
+        # 에이전트 판: LLM 이 없으면 503(규칙판으로 바뀌지 않는다), use_llm=false 는 422
+        def dead(*a, **kw):
+            raise LLMError("닿지 않는다")
+        ENGINE, get_engine = "multi", lambda name: dead
+        with TestClient(app, base_url="http://localhost") as c:
+            assert c.post("/query", json=body).status_code == 503
+            assert c.post("/query", json={**body, "use_llm": False}).status_code == 422
         os.chdir("/")
     print("api.py self-check OK")

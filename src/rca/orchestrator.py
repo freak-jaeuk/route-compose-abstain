@@ -422,12 +422,12 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
     return "INSUFFICIENT_EVIDENCE"
 
 
-def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
+def _generate(st: RunState, tr: Tracer, note: str = "") -> tuple[str, float]:
     """근거로 답변 생성 + 자기 신뢰도. LLM 에 닿지 못하거나 형식이 틀린 응답(answer 가 빈 문자열이거나 문자열이 아님,
     supported 가 true/false(불리언 또는 그 문자열)가 아님, confidence 가 0~1 의 수(불리언·문자열 제외)가 아님 —
     빠진 것도 틀린 것이다)을 받으면 근거를 나열하고, 그 답을 trace(kind='fallback' 줄)와 st.degraded 에 표시한다.
     supported=false 면 confidence 는 0.1 이다. 근거는 자르지 않고 다 넣는다(조문 청크는 길어야 1,200자 남짓, SQL 은 20행):
-    앞 300자만 넣었을 때는 제11조의 신고 기한(598자째)이 빠져 '근거에 없다'고 답했다."""
+    앞 300자만 넣었을 때는 제11조의 신고 기한(598자째)이 빠져 '근거에 없다'고 답했다. note 는 근거와 함께 알려 줄 사실이다('볼거리는 유행성이하선염')."""
     ev = "\n".join(f"[{e['source_type']}] {e.get('article_no','') or e['source_id']}: {e['text']}" for e in st.evidence)
     asked = re.sub(r"(조(?:\s*의\s*\d+)?)\s*의\s*(?=제?\s*\d+\s*[항호](?!목))", r"\1 ", st.question)   # '제49조의 1항'이라고 적으면 근거에 없는 조문으로 읽는다(6번 가운데 6번, '의'를 빼면 0번)
 
@@ -445,7 +445,7 @@ def _generate(st: RunState, tr: Tracer) -> tuple[str, float]:
          "근거에 없는 내용은 지어내지 말고, 부족하면 그렇다고 말하라. "
          "이 답변은 의료·법률 자문이 아니다. "
          'JSON만 출력: {"answer":"...","supported":true/false,"confidence":0~1}'},
-        {"role": "user", "content": f"질문: {asked}\n\n근거:\n{ev}"},
+        {"role": "user", "content": f"질문: {asked}\n\n근거:\n{ev}" + (f"\n\n참고: {note}" if note else "")},
     ]
     try:
         with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="llm") as rec:
@@ -567,11 +567,16 @@ ENGINES = ("graph", "loop")
 def get_engine(name: str):
     """평가 러너·데모 서버가 쓸 실행판. 'graph' = LangGraph StateGraph 판(rca.workflow.run_query_graph, 기본),
     'loop' = 이 파일의 run_query(반복문 판, 기준). 둘은 같은 서명이고 같은 결과·trace 를 낸다(rca.workflow 의 자체 검사,
-    docs/IMPLEMENTATION.md §4). 'graph' 는 langgraph 가 설치돼 있어야 한다."""
+    docs/IMPLEMENTATION.md §4). 'graph' 는 langgraph 가 설치돼 있어야 한다.
+    'multi' 와 'single' 은 LLM 이 도구를 부르는 판이다(rca.multi). 다른 결과를 내고 LLM 서버가 있어야 하므로 ENGINES 에 없다:
+    LLM 없이 도는 평가 러너는 고를 수 없고, 데모 서버(RCA_ENGINE)와 eval/run_multi.py 가 쓴다."""
     if name == "loop":
         return run_query
+    if name in ("multi", "single"):
+        from . import multi
+        return multi.run_multi if name == "multi" else multi.run_single
     if name != "graph":
-        raise ValueError(f"모르는 실행판: {name} (graph 또는 loop)")
+        raise ValueError(f"모르는 실행판: {name} (graph·loop·multi·single)")
     from .workflow import run_query_graph
     return run_query_graph
 
