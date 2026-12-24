@@ -365,6 +365,11 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
         # 버린 더 넓은 범위의 합계를 답하지 않는다.
         parsed = agents.parse(parts[1], context=st.question) if parts else agents.parse(st.question)
         if parsed.unresolved:
+            # 읽지 못한 조건을 trace 에 남긴다. 도구를 부르지 않으므로 이 줄이 없으면 거절 이유가 어디에도 없고, 범위 밖
+            # 장치(S)를 끈 조건에서는 _run 의 사유가 다른 장치의 것으로 바뀌어 원래 이유가 가려진다
+            with tr.step("parse_question", {"q": parts[1] if parts else st.question}, kind="rules",
+                         route_pred=st.route_pred) as rec:
+                rec["ok"], rec["error"] = False, f"OUT_OF_SCHEMA: {parsed.unresolved}"
             return "OUT_OF_SCHEMA"
         try:
             spec = parsed.spec
@@ -744,6 +749,15 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
                 got = _leg(st, tr, _Agents(), "SQL")
             assert got == want, (rows, got)
             assert want or st.evidence[0]["text"] == f"수두, 2023~2023년, 전국 — 합계: {rows[0]['cases']}", st.evidence
+    # 해석기가 거절하면 도구 줄 대신 parse_question 줄에 그 이유가 남는다(SQL 도구는 부르지 않는다)
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(sql_tool, "answer", lambda *a, **kw: 1 / 0):
+        st = RunState(run_id="t", qid="q", question="2023년 해운대구 수두 발생 건수", system="proposed")
+        tr = Tracer(Path(d) / "t.jsonl")
+        with tr.query("q"):
+            assert _leg(st, tr, _Agents(), "SQL") == "OUT_OF_SCHEMA"
+        lines = [json.loads(x) for x in (Path(d) / "t.jsonl").read_text(encoding="utf-8").split("\n") if x]
+        assert [x["tool"] for x in lines] == ["parse_question", "_run"], lines
+        assert not lines[0]["ok"] and lines[0]["error"].startswith("OUT_OF_SCHEMA: ") and "해운대구" in lines[0]["error"], lines
     assert _rows_text(sql_tool.QuerySpec(disease="수두", year_from=2025, year_to=2026, agg="by_year"),
                       [{"year": 2025, "cases": 5, "no_figure": 0}, {"year": 2026, "cases": 3, "no_figure": 0}]) == \
         f"수두, 2025~2026년, 전국 — 2025: 5, 2026: 3 (2026년 수치는 {sql_tool.AS_OF}까지의 부분 집계)"

@@ -74,7 +74,8 @@ def classify(qid: str, rows: list, g: dict) -> str:
     멈춘' 경우로 좁힌다.
     """
     run = next((r for r in rows if r.get("tool") == "_run"), None)
-    calls = [r for r in rows if r.get("tool") not in ("_run", "route")]
+    # parse_question 줄은 해석기가 거절한 이유를 적은 기록이지 도구 호출이 아니다(그 줄이 없던 기록과 같게 센다)
+    calls = [r for r in rows if r.get("tool") not in ("_run", "route", "parse_question")]
     tools = [r["tool"] for r in calls]
     reason = run.get("abstain_reason") if run else None
     route = run.get("route_pred") if run else None
