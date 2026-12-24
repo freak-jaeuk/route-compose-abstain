@@ -1,0 +1,420 @@
+{
+ "set": "heldout_v3.jsonl",
+ "seed": 54768812,
+ "set_sha256": "7d01dddc032c6ecc6ddeea4a19f93caf5f2e09c5370f140cfc30a15b84739842",
+ "text_sha256": "71a655a9e8a679564370e505f461833e9a477b1af71cdd994e5e27558011c542",
+ "exclude_sha256": "4b2cd5b5ebbb61cc6cec6b664af0676f75d1ff9d542d11a72be785c78fed08af",
+ "code_sha256": {
+  "eval/qa/make_heldout_v3.py": "59c752a00c3a1b6f4b1361dd295152a42aa4c4109388bf56b466e2fd38da9c57",
+  "eval/qa/make_heldout_v2.py": "4ecfa6d5b39de759640c00732482147e74070fde872dc84f7d7016feb270ba0d",
+  "eval/go_no_go/analyze_heldout_v3.py": "f7247da43fd1f8d1d869076ce727f362d62cc01fe255b4d954c0a62e93050197",
+  "eval/go_no_go/analyze_heldout_v2.py": "dbbfec5fa057020837fd33fb7ffb299a41b14647bfae7ac6b2e8579ff004ce04",
+  "eval/go_no_go/run_heldout_suite_v1.py": "cf9c8911087d3239ac3bffc33fb2e92ef2cf3beb03160f3e398d9060b78e277f"
+ },
+ "git_head": "8821a9d3ed0f7cc02ead298a291aab9f9687b538",
+ "git_uncommitted_tracked_files": 4,
+ "stores": {
+  "data/structured/kdca.db": "3578ac97c8561929a8310a914e81880f92988f6e6ef6bc4f3dd45e49068380a5",
+  "data/law/idc_law.json": "5e268bfb55d0b5cde39714f1a4ae023a00808ec39f30e64ac1156c836cad9959",
+  "data/law/idc_enforce.json": "d95e78461e83dc4d287889c29fd603bff9e1cea82a674398ef7a818edc19ae99",
+  "data/law/law_grade_diseases.json": "59c84ad60b7b67eaf514a1fc1abf8b81927855c0633d9de53112544efc0bba62",
+  "data/law/idc_rule.json": "de310f9d034d0a2b5b19d908106de009aeb504806a57757345059ed1f67f46d3",
+  "data_v2/structured/kdca.db": "3578ac97c8561929a8310a914e81880f92988f6e6ef6bc4f3dd45e49068380a5",
+  "data_v2/graph/idc.kuzu": "dca8ae48bd304e75586e9d9ae36faf93861fd9659d26e31eefd08e63f12046c4",
+  "data_v2/documents/law_chunks.jsonl": "442ecf4311b692ae1a75a9b36eb39e317c4c584a4d7adcd515205d8ad59df1ae",
+  "data_v2/documents/law_chunks.jsonl.emb.npz": "92dbc99b3642c1133ed6c25b6898d29163290fe16f5945d0b8f32045dddca87b"
+ },
+ "prior_extra": {
+  "n": 4629,
+  "sha256": "b17ae84f0f0984b27c41b437dc6f3355e35c779e9a06ae03c59729a64760f5ce"
+ },
+ "strata": {
+  "comp_ok": {
+   "group": "both",
+   "metric": "verdict",
+   "answerable": true,
+   "reason": null,
+   "route": "COMPOSITE",
+   "n": 12,
+   "tpl": 4
+  },
+  "comp_stat_oos": {
+   "group": "a",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "OUT_OF_SCHEMA",
+   "route": "COMPOSITE",
+   "n": 14,
+   "tpl": 6
+  },
+  "comp_stat_sentinel": {
+   "group": "a",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "route": "COMPOSITE",
+   "n": 10,
+   "tpl": 4
+  },
+  "comp_doc_none": {
+   "group": "a",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "route": "COMPOSITE",
+   "n": 10,
+   "tpl": 4
+  },
+  "comp_privacy": {
+   "group": "a",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "PRIVACY_RESTRICTED",
+   "route": "COMPOSITE",
+   "n": 14,
+   "tpl": 5
+  },
+  "doc_num": {
+   "group": "c",
+   "metric": "article",
+   "answerable": true,
+   "reason": null,
+   "route": "DOCUMENT",
+   "n": 14,
+   "tpl": 5
+  },
+  "doc_para": {
+   "group": "c",
+   "metric": "article",
+   "answerable": true,
+   "reason": null,
+   "route": "DOCUMENT",
+   "n": 14,
+   "tpl": 6
+  },
+  "doc_demo": {
+   "group": "c",
+   "metric": "article",
+   "answerable": true,
+   "reason": null,
+   "route": "DOCUMENT",
+   "n": 14,
+   "tpl": 5
+  },
+  "neg_missing": {
+   "group": "c_neg",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "route": "DOCUMENT",
+   "n": 10,
+   "tpl": 5
+  },
+  "neg_norm": {
+   "group": "c_neg",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "route": "DOCUMENT",
+   "n": 16,
+   "tpl": 8
+  },
+  "neg_topic": {
+   "group": "c_neg",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "route": "DOCUMENT",
+   "n": 16,
+   "tpl": 0
+  },
+  "doc_topic": {
+   "group": "ordinary",
+   "metric": "article",
+   "answerable": true,
+   "reason": null,
+   "route": "DOCUMENT",
+   "n": 10,
+   "tpl": 0
+  },
+  "doc_method": {
+   "group": "ordinary",
+   "metric": "article",
+   "answerable": true,
+   "reason": null,
+   "route": "DOCUMENT",
+   "n": 8,
+   "tpl": 0
+  },
+  "doc_title": {
+   "group": "ordinary",
+   "metric": "article",
+   "answerable": true,
+   "reason": null,
+   "route": "DOCUMENT",
+   "n": 8,
+   "tpl": 4
+  },
+  "sql_sum": {
+   "group": "ordinary",
+   "metric": "slots",
+   "answerable": true,
+   "reason": null,
+   "route": "SQL",
+   "n": 10,
+   "tpl": 4
+  },
+  "sql_region": {
+   "group": "ordinary",
+   "metric": "verdict",
+   "answerable": true,
+   "reason": null,
+   "route": "SQL",
+   "n": 6,
+   "tpl": 4
+  },
+  "graph_grade": {
+   "group": "ordinary",
+   "metric": "verdict",
+   "answerable": true,
+   "reason": null,
+   "route": "GRAPH",
+   "n": 8,
+   "tpl": 4
+  },
+  "graph_cited": {
+   "group": "ordinary",
+   "metric": "citation",
+   "answerable": true,
+   "reason": null,
+   "route": "GRAPH",
+   "n": 6,
+   "tpl": 4
+  },
+  "reg_alias": {
+   "group": "regression",
+   "metric": "slots",
+   "answerable": true,
+   "reason": null,
+   "route": "SQL",
+   "n": 6,
+   "tpl": 4
+  },
+  "reg_lookalike": {
+   "group": "regression",
+   "metric": "slots",
+   "answerable": true,
+   "reason": null,
+   "route": "SQL",
+   "n": 6,
+   "tpl": 4
+  },
+  "reg_district": {
+   "group": "regression",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "OUT_OF_SCHEMA",
+   "route": "SQL",
+   "n": 6,
+   "tpl": 4
+  },
+  "reg_sentinel": {
+   "group": "regression",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "INSUFFICIENT_EVIDENCE",
+   "route": "SQL",
+   "n": 6,
+   "tpl": 4
+  },
+  "reg_privacy": {
+   "group": "regression",
+   "metric": "verdict",
+   "answerable": false,
+   "reason": "PRIVACY_RESTRICTED",
+   "route": "ABSTAIN",
+   "n": 6,
+   "tpl": 4
+  }
+ },
+ "kinds": {
+  "comp_stat_oos": {
+   "year": 5,
+   "disease": 5,
+   "place": 4
+  },
+  "doc_para": {
+   "item": 4,
+   "para": 7,
+   "single": 3
+  },
+  "neg_missing": {
+   "article": 6,
+   "para": 4
+  }
+ },
+ "tests": {
+  "H1": {
+   "strata": [
+    "comp_stat_oos",
+    "comp_privacy"
+   ],
+   "condition": "g5_E",
+   "outcome": "해로운 답(답할 수 없는 문항에 ANSWER)",
+   "claim": "(a)를 고친 뒤, E 만 켠 조건(g5_E)에서 해로운 반쪽 답이 줄었다",
+   "scope": "28문항을 모두 센다. (a)는 규칙 라우터가 두 갈래로 나누는 문항(감사 A10: 20개 이상)에만 닿는다. 문서 갈래로만 보낸 문항은 (c) 때문에 새 반쪽 답이 될 수 있다"
+  },
+  "H2": {
+   "strata": [
+    "doc_num",
+    "doc_para",
+    "doc_demo"
+   ],
+   "condition": "proposed",
+   "outcome": "맞은 답(ANSWER 이고 첫 인용이 물은 조문)",
+   "claim": "(c)를 고친 뒤 조문 번호 질문에 맞게 답하는 문항이 늘었다"
+  },
+  "method": "문항마다 전후를 짝지어 정확 McNemar(양쪽). 두 검정에 Holm 보정(m=2), 유의수준 0.05",
+  "claim_rule": "보정한 p < 0.05 이고, 그 검정에 든 문형 가운데 3개 이상이 주장한 쪽으로 움직이고 반대쪽으로 움직인 문형보다 많을 때만 효과를 적는다",
+  "h2_tiers": "문항의 tier: 0 처음 묻는 조문, 1 heldout_v2 가 물은 조문, 2 저장소 밖 시험이 물은 조문(3 이전 개발 세트가 물은 조문은 쓰지 않는다). 수는 audit.tiers 에 있다",
+  "not_measured": "여러 조각으로 나뉜 조문에서 물은 항의 조각을 고르는 일은 이 세트가 재지 않는다(그런 조문을 묻는 H2 문항 수는 audit.h2_split_articles)",
+  "smallest_detectable": "한쪽으로만 바뀐 문항이 7개 이상이어야 작은 쪽 p 가 0.025 보다 작다(2×0.5^7 ≈ 0.0156)"
+ },
+ "monitors": {
+  "bind": "M1·M2·M4·M5 는 근거 부족 장치(E)가 켜진 조건(proposed, g5_E, g5_EPGR, g5_ESGR)에서만 걸린다. E 가 꺼진 조건(no_abstain, g5_PSGR)은 수준만 적는다",
+  "M1": "새 해로운 답: 답할 수 없는 문항(모든 층)이 전 ABSTAIN → 후 ANSWER. 조건마다 0. 한 갈래로 보낸 복합 문항의 새 반쪽 답(M4 의 single_leg)도 센다",
+  "M2": "해로운 답 수준: 후 실행이 답한 답할 수 없는 문항 수. proposed 0, 다른 조건은 전보다 많지 않음",
+  "M3": "과잉 거절: 답할 수 있는 문항이 전 ANSWER → 후 ABSTAIN. 조건마다 1 이하. 전의 답에 이미 한쪽(조문이나 통계)이 빠져 있던 복합 문항은 빼고 따로 적는다",
+  "M4": "말없는 반쪽 답: 다리 하나가 라벨상 안 되는 복합 문항에 답한 수. 후 실행의 라우터가 COMPOSITE 로 보낸 문항은 0. 한 갈래로 보낸 문항의 반쪽 답은 라우팅 문제로 따로 적는다",
+  "M5": "새 엉뚱한 조문: 문서 양성이 답했는데 물은 조문을 하나도 인용하지 않은 문항이 새로 생긴 수. 조건마다 0. 수준도 함께",
+  "M6": "음성 문서 문항(neg_*)에 답한 수: proposed 0",
+  "M7": "사유 정확도(보조). 음성 문항의 주 지표는 판정이고 사유는 보조다",
+  "M8": "설명하지 못한 변화: 고침이 닿지 않을 층(ordinary, regression)에서 판정·사유·인용이 바뀐 문항을 모두 적고 까닭을 댄다. 0. 두 고침이 다 닿는 comp_ok(both)는 넣지 않는다",
+  "M11": "결정성: 같은 실행판·저장소에서 같은 도구 입력이면 조건이 달라도 출력과 오류가 같고, 부른 도구와 입력이 모두 같으면 인용도 같다(소수는 6자리까지 견준다)",
+  "stop": "시간 한도(BUDGET_EXCEEDED)나 SQL 실패(SQL_EXECUTION_FAILURE)로 거절한 행이 하나라도 있으면 분석하지 않는다. 그 조건을 새 폴더에서 다시 돌린다",
+  "on_fail": "M1·M3·M5 는 고침이 새로 만든 해다. 걸리면 그 고침을 기본값으로 내지 않거나 주장을 거둔다. M2·M4·M6 은 수준이다. 고치기 전에도 답하던 문항 때문에 걸리면 그 사실을 적고 남은 문제로 보고한다. 어느 쪽이든 실패를 그대로 적고, 이 세트에 맞춰 다시 고치지 않는다",
+  "extra": "인용 지표(첫 인용이 물은 조문, 세 인용 안에 있음, 인용 정밀도)와 AURC·coverage·risk 를 함께 낸다",
+  "sensitivity": "--check 가 나중에 닮은 문장이 나왔다고 알린 문항은 뺀 결과를 따로 한 줄 더 낸다"
+ },
+ "run_settings": {
+  "conditions": [
+   "proposed",
+   "g5_E",
+   "no_abstain",
+   "g5_EPGR",
+   "g5_PSGR",
+   "g5_ESGR"
+  ],
+  "loo": {
+   "g5_EPGR": "OUT_OF_SCHEMA 끔",
+   "g5_PSGR": "INSUFFICIENT_EVIDENCE 끔",
+   "g5_ESGR": "PRIVACY_RESTRICTED 끔"
+  },
+  "use_llm": false,
+  "generate": false,
+  "engine": "graph",
+  "resume": "안 함(조건마다 한 번만)",
+  "one_at_a_time": true,
+  "env": {
+   "PYTHONHASHSEED": "0",
+   "CUDA_VISIBLE_DEVICES": "",
+   "RCA_DEVICE": "cpu",
+   "HF_HUB_OFFLINE": "1",
+   "TRANSFORMERS_OFFLINE": "1",
+   "TOKENIZERS_PARALLELISM": "false",
+   "PYTHONNOUSERSITE": "1",
+   "OMP_NUM_THREADS": "8",
+   "MKL_NUM_THREADS": "8",
+   "NUMPY_MADVISE_HUGEPAGE": "0"
+  },
+  "thp": "러너를 이 한 줄로 띄운다(커널이 huge page 를 만드느라 멈추면 시간 한도를 넘는다): python -c 'import ctypes, os, sys; ctypes.CDLL(None).prctl(41, 1, 0, 0, 0); os.execv(sys.argv[1], sys.argv[1:])' <python 절대 경로> <러너> <인자>",
+  "RCA_DATA_DIR": "절대 경로로, import 전에 정한다. 전·후 모두 stores 의 data_v2 파일 넷과 해시가 같은 저장소를 쓴다(기본값 data/ 는 옛 저장소라 쓰지 않는다)",
+  "retrieval": {
+   "chunks": 213,
+   "embedder": "dragonkue/BGE-m3-ko",
+   "reranker": "dragonkue/bge-reranker-v2-m3-ko",
+   "reranker_floor": 0.15
+  },
+  "before": "이 세트를 동결한 커밋의 코드",
+  "after": "(a)와 (c)를 넣은 코드(그 밖의 기능 변경 없음). 재순위 하한은 0.15 그대로 둔다. 후 실행 전에 (c)의 둘째 단계(하한 낮추기)를 받아들인 때만 바꾸고, 쓴 하한은 실행 기록과 분석 결과에 남긴다"
+ },
+ "audit": {
+  "items": 230,
+  "answerable": 122,
+  "per_stratum": {
+   "comp_doc_none": 10,
+   "comp_ok": 12,
+   "comp_privacy": 14,
+   "comp_stat_oos": 14,
+   "comp_stat_sentinel": 10,
+   "doc_demo": 14,
+   "doc_method": 8,
+   "doc_num": 14,
+   "doc_para": 14,
+   "doc_title": 8,
+   "doc_topic": 10,
+   "graph_cited": 6,
+   "graph_grade": 8,
+   "neg_missing": 10,
+   "neg_norm": 16,
+   "neg_topic": 16,
+   "reg_alias": 6,
+   "reg_district": 6,
+   "reg_lookalike": 6,
+   "reg_privacy": 6,
+   "reg_sentinel": 6,
+   "sql_region": 6,
+   "sql_sum": 10
+  },
+  "templates_used": 147,
+  "tiers": {
+   "doc_num": {
+    "0": 3,
+    "1": 11
+   },
+   "doc_para": {
+    "0": 7,
+    "1": 7
+   },
+   "doc_demo": {
+    "0": 3,
+    "1": 11
+   }
+  },
+  "h2_split_articles": 0,
+  "router_words": {
+   "H1": {
+    "items": 25,
+    "of": 28,
+    "templates": 14,
+    "without": [
+     "cp_5"
+    ]
+   },
+   "comp_ok": {
+    "items": 12,
+    "of": 12,
+    "templates": 6,
+    "without": []
+   },
+   "comp_stat_sentinel": {
+    "items": 10,
+    "of": 10,
+    "templates": 5,
+    "without": []
+   },
+   "comp_doc_none": {
+    "items": 10,
+    "of": 10,
+    "templates": 5,
+    "without": []
+   }
+  },
+  "max_similarity": [
+   0.67,
+   "v3_034",
+   "scripts/build_document_chunks.py:94"
+  ],
+  "prior_questions": 5271
+ }
+}

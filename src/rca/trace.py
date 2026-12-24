@@ -434,7 +434,7 @@ def out_dir(path: str | Path, qids, make: bool = True, *, root: Path, tags: dict
     <조건>.jsonl 이름의 폴더가 든 폴더는 거부한다: 러너가 그 이름의 파일을 이어 쓰려다 모델을 올린 뒤에 멈춘다.
     tags(run_tags)를 주면 폴더 바로 아래 trace 의 끝난 `_run` 줄이 모두 그 값과 같아야 한다(그 칸이 없는 옛 줄도 다르다고
     본다): 다른 실행판이나 저장소로 이어 돌면 한 조건 파일에 둘이 섞인다. resume=False 면 끝난 문항이 하나라도 든 폴더를
-    거부한다(이어 돌지 않는 세트 — heldout_v2). make=False(--dry)면 폴더를 만들지 않는다. root 는 check_out 과 같다.
+    거부한다(이어 돌지 않는 세트 — heldout_v2·heldout_v3). make=False(--dry)면 폴더를 만들지 않는다. root 는 check_out 과 같다.
     """
     if Path(path).suffix == ".jsonl":
         raise SystemExit(f"{path}: --out 은 폴더다 — 러너가 그 안에 <조건>.jsonl 파일을 쓴다. 이름이 .jsonl 로 끝나지 "
@@ -487,7 +487,7 @@ def check_items(path: str | Path, runs: list[dict], items) -> None:
                          "— 다른 문항 세트의 trace 다")
     if {r.get("qid") for r in runs} != set(items):
         raise SystemExit(f"INCOMPLETE: {len(runs)}/{len(set(items))} 문항만 끝났다 — {path}. 직접 돌린 --out 폴더면 "
-                         "같은 --out 으로 러너를 다시 돌려 채운다")
+                         "같은 --out 으로 러너를 다시 돌려 채운다(이어 돌지 않는 heldout_v2·heldout_v3 은 새 폴더에서 처음부터)")
 
 
 def done_qids(path: Path) -> set:

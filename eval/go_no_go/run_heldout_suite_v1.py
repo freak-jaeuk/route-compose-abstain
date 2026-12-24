@@ -22,7 +22,10 @@ heldout_v2(eval/qa/heldout_v2.jsonl, 동결 세트):
        RCA_DATA_DIR=data_v2 PYTHONHASHSEED=0 PYTHONPATH=src python eval/go_no_go/run_heldout_suite_v1.py \
            --qa eval/qa/heldout_v2.jsonl --only proposed --out eval/out/<이름>   # 수정 후 실행: 다시 지은 저장소, 조건마다 새 폴더
        python eval/go_no_go/analyze_heldout_v2.py --before <폴더> --after <폴더> ...   # 수정 전·후 명령은 그 파일의 docstring
-heldout_v2 는 이어 돌지 않는다(manifest: "조건마다 새 --out 폴더, 이어 돌기 없음"): 끝난 문항이 든 폴더는 거부한다.
+heldout_v2·heldout_v3 은 이어 돌지 않는다(두 manifest 의 run_settings: 조건마다 새 폴더에서 한 번만): 끝난 문항이 든 폴더는 거부한다.
+heldout_v3(조건 6개: proposed, g5_E, no_abstain, g5_EPGR, g5_PSGR, g5_ESGR)은 전·후 모두 그 manifest 의 run_settings 대로 돌리고
+analyze_heldout_v3.py 로 견준다. RCA_DATA_DIR 은 절대 경로로 주고(예: "$PWD/data_v2". 상대 경로면 기록만 보고 어느 저장소인지 알 수 없어
+거부한다), 러너는 run_settings.thp 의 한 줄로 띄운다(커널이 huge page 를 만드느라 멈추면 시간 한도에 걸린다).
 다른 세트도 이미 끝난 줄의 실행판(--engine)·저장소(RCA_DATA_DIR)가 지금과 다르면 그 폴더에 이어 쓰지 않는다(rca.trace.out_dir).
 --qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 이어야 한다(heldout_v2 manifest 의 run_settings.env): 수정 전 실행이 쓰는
 동결 커밋의 파서는 같은 길이의 질병 이름 둘이 든 질문에서 해시 순서로 하나를 골랐다. 지금 파서는 그런 질문을 거절해 해시와
@@ -42,11 +45,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from rca.orchestrator import ALL_TRIGGERS, Agents, get_engine  # noqa: E402
+from rca.orchestrator import _RERANK_MIN, ALL_TRIGGERS, Agents, get_engine  # noqa: E402
 from rca.trace import Tracer, done_qids, out_dir, run_tags, shell_arg  # noqa: E402
 
 HELDOUT = ROOT / "eval/qa/heldout_v1.jsonl"
-HELDOUT_V2 = ROOT / "eval/qa/heldout_v2.jsonl"   # 동결 세트: 이어 돌지 않는다
+# 동결 세트: 이어 돌지 않는다. 다른 체크아웃에 있는 같은 세트도 알아보도록 파일 이름으로 견준다
+FROZEN = {f"heldout_{v}.jsonl": f"analyze_heldout_{v}.py" for v in ("v2", "v3")}
 
 PLAYERS = ["INSUFFICIENT_EVIDENCE", "PRIVACY_RESTRICTED",
            "OUT_OF_SCHEMA", "GRAPH_PATH_NOT_FOUND", "LOW_ROUTER_CONFIDENCE"]
@@ -92,6 +96,8 @@ def main() -> None:
     if qa != HELDOUT.resolve() and sys.flags.hash_randomization and not args.list:   # PYTHONHASHSEED=0 이 먹었을 때만 0
         sys.exit("--qa 로 다른 세트를 돌릴 때는 PYTHONHASHSEED=0 으로 실행한다(-I·-E 없이): heldout_v2 의 전후 실행 설정이다. "
                  "수정 전 파서는 같은 길이의 질병 이름 둘이 든 질문에서 해시 순서로 하나를 골랐다")
+    if qa.name == "heldout_v3.jsonl" and not args.list and not os.path.isabs(os.environ.get("RCA_DATA_DIR", "data")):
+        sys.exit("heldout_v3 은 RCA_DATA_DIR 을 절대 경로로 주고 돌린다(상대 경로면 기록만 보고 어느 저장소인지 알 수 없다)")
     gold = [json.loads(l) for l in qa.read_text(encoding="utf-8").split("\n") if l.strip()]
     qids = {g["qid"] for g in gold}   # --limit·--stride 와 무관하게 held-out 전체
     if args.stride is not None and args.stride < 1 or args.limit is not None and args.limit < 1:
@@ -112,7 +118,7 @@ def main() -> None:
     if not args.out:
         ap.error("--out 이 필요하다 (예: --out eval/out/heldout1)")
     runs = out_dir(args.out, qids, root=ROOT, tags=run_tags(args.engine),   # 모델을 올리기 전에 거부한다
-                   resume=qa != HELDOUT_V2.resolve())
+                   resume=qa.name not in FROZEN)
     print(f"held-out {len(gold)}문항 × 조건 {len(conds)}", flush=True)
 
     run_query = get_engine(args.engine)   # 모델을 올리기 전에 실행판을 불러 본다
@@ -135,7 +141,8 @@ def main() -> None:
                                use_llm=False, generate=False)
                 summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                             abstain_reason=st.abstain_reason, route_pred=st.route_pred,
-                            route_conf=st.route_conf, cited=st.cited, engine=args.engine, data=os.environ.get("RCA_DATA_DIR", "data"))
+                            route_conf=st.route_conf, cited=st.cited, engine=args.engine, data=os.environ.get("RCA_DATA_DIR", "data"),
+                            reranker_floor=_RERANK_MIN)
         total += len(todo)
         print(f"  {name:12s} 새로 {len(todo)}문항, 이미 있어 건너뜀 {len(gold) - len(todo)}문항 "
               f"{time.perf_counter()-t0:.0f}s → {out}", flush=True)
@@ -144,7 +151,7 @@ def main() -> None:
     if qa == HELDOUT.resolve():
         print(f"분석: python eval/go_no_go/analyze_heldout_v1.py --runs {shell_arg(runs)}")
     else:
-        print(f"분석: python eval/go_no_go/analyze_heldout_v2.py --before <수정 전 폴더> --after {shell_arg(runs)} ...")
+        print(f"분석: python eval/go_no_go/{FROZEN.get(qa.name, 'analyze_heldout_v2.py')} --before <수정 전 폴더> --after {shell_arg(runs)} ...")
 
 
 if __name__ == "__main__":
