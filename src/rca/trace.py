@@ -287,10 +287,12 @@ def _maybe_commit(top: Path, noise: set[str]) -> str | None:
     모든 pack 에 제 색인이 있는지 본다(_pack_ok). 그 안의 폴더 링크는 따라가지 않으므로(제 폴더를 가리키는 링크
     둘이면 끝없이 돈다) 있으면 확인하지 못한 것으로 본다. 그다음 ref·reflog 가 커밋에 닿지 않고, 객체 저장소에 커밋
     객체도 읽지 못한 객체도 없고, git 이 오류나 경고를 내지 않아야 한다(noise: 설정 경고처럼 git 이 어느 명령에나
-    붙이는 줄은 뺀다). 다른 저장소에서 빌려 쓰는 객체 폴더(alternates) 안의 파일은 읽을 수 있는지 보지 않는다. 그래서
-    ref·reflog·색인을 모두 잃고 커밋 객체도 잃었거나 그런 폴더에만 남아 읽을 수 없는 저장소는 커밋이 없는 저장소와
-    구별하지 못한다. 커밋 객체가 내용이 깨진 색인(제 pack 의 체크섬은 맞지만 오프셋이 틀린 색인)을 가진 pack 에만 남은
-    저장소도 그렇다: git 은 객체를 읽을 때 색인을 검사하지 않아 커밋을 다른 객체로 읽는다(git verify-pack 은 알아본다).
+    붙이는 줄은 뺀다). objects/info/alternates 가 있는 저장소(다른 저장소의 객체 폴더를 빌려 쓴다; 빈 파일이어도)는 그
+    폴더를 확인하지 않으므로 확인하지 못한 것으로 본다: 그 폴더를 열지 못하면 git 은 오류 줄만 내고 그 폴더 없이 답하는데,
+    git 2.56 은 (2.47 과 달리) 그 줄을 저장소를 여는 모든 명령에 붙여 noise 로 걸러진다. ref·reflog·색인을 모두 잃고
+    커밋 객체도 잃은 저장소는 커밋이 없는 저장소와 구별하지 못한다. 커밋 객체가 내용이 깨진 색인(제 pack 의 체크섬은
+    맞지만 오프셋이 틀린 색인)을 가진 pack 에만 남은 저장소도 그렇다: git 은 객체를 읽을 때 색인을 검사하지 않아 커밋을
+    다른 객체로 읽는다(git verify-pack 은 알아본다).
     """
     r = _git(top, "rev-parse", "--git-common-dir")   # 다른 worktree 의 HEAD·reflog 도 이 폴더의 worktrees/ 아래에 있다
     if r.returncode:
@@ -311,6 +313,8 @@ def _maybe_commit(top: Path, noise: set[str]) -> str | None:
                  if f.parent == pack and f.suffix == ".pack" and not _pack_ok(f))]
         if bad:
             return bad[0]
+    if os.path.lexists(alternates := common / "objects" / "info" / "alternates"):
+        return f"{alternates} 가 있다 — 빌려 쓰는 다른 저장소의 객체 폴더는 확인하지 않는다"
     for cmd, found in ((("rev-list", "-n1", "--all", "--reflog"), "다른 ref 나 reflog 에 커밋이 있다"),
                        (("cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"),
                         "ref·reflog 로는 닿지 않는 커밋 객체나 읽지 못한 객체가 있다")):
@@ -358,8 +362,7 @@ def _why_not(p: Path) -> str | None:
     eval/ 나 eval/runs 를 다른 경로에 마운트한 경우도; 체크아웃 전체를 마운트하면 .git 으로 알아본다), 대소문자만 다른
     경로(대소문자를 무시하는 파일 시스템)로 닿은 다른 체크아웃의 폴더, 자기 .git(파일이나 폴더)이 없는 작업 트리
     (GIT_DIR 로 저장소를 가리키는 경우 등), 다른 곳으로 옮기고 그 자리에 링크를 둔 커밋된 폴더(링크를 따라가 파일이 옮겨 간
-    폴더로 판단한다), ref·reflog·색인을 모두 잃고 커밋 객체도 잃었거나 빌려 쓰는 다른 저장소의
-    객체 폴더(alternates)에만 남아 읽을 수 없거나 내용이 깨진 색인을 가진 pack 에만 남은 체크아웃.
+    폴더로 판단한다), ref·reflog·색인을 모두 잃고 커밋 객체도 잃었거나 내용이 깨진 색인을 가진 pack 에만 남은 체크아웃.
     """
     if p.exists() and not p.is_dir():
         return "폴더가 아니라 파일이다"
@@ -957,12 +960,15 @@ if __name__ == "__main__":
                     assert refused(Path(d).resolve() / "lost" / "new"), "ref 가 없는 커밋을 가리키는 저장소의 폴더를 받아들였다"
                 else:
                     skipped.append("커밋을 잃은 저장소(ref 가 파일로 저장되지 않는다)")
-                # 빌려 쓰는 객체 폴더(alternates)를 열지 못하면 git 은 오류 줄만 내고 그 폴더 없이 답한다
+                # 빌려 쓰는 객체 폴더(alternates)는 확인하지 않으니 멈춘다. 열지 못하면 git 은 오류 줄만 내고 그 폴더 없이
+                # 답하며, git 2.56 은 그 줄을 저장소를 여는 모든 명령에 붙여 설정 경고처럼 보인다
                 ok(Path(d), "init", "-q", "borrow")
                 borrow = Path(d).resolve() / "borrow"
                 alternates = borrow / ".git" / "objects" / "info" / "alternates"
                 alternates.write_bytes(os.fsencode(Path(d) / "no-objects") + b"\n")   # 임시 폴더 경로가 UTF-8 이 아니어도
                 assert refused(borrow / "new"), "빌려 쓰는 객체 폴더를 열 수 없을 때 커밋이 없는 저장소로 보았다"
+                (Path(d) / "no-objects").mkdir()   # 열 수 있어도 그 안은 확인하지 않는다
+                assert refused(borrow / "new"), "빌려 쓰는 객체 폴더를 확인하지 않고 커밋이 없는 저장소로 보았다"
                 # ref·reflog·객체 폴더 안의 폴더 링크는 따라가지 않으므로(고리면 끝없이 돈다) 그 너머를 확인하지 못한다
                 ok(Path(d), "init", "-q", "linked")
                 linked = Path(d).resolve() / "linked"
@@ -1061,12 +1067,14 @@ if __name__ == "__main__":
                 else:
                     skipped.append("부분 복제본에서 객체를 받아 오지 않는지(git 2.44 미만)")
                 # .git 안의 FIFO 를 git 이 열면 끝없이 기다린다. 커밋이 없는 저장소는 걷기가 먼저 거부하고, 커밋이 있는
-                # 저장소는 _GIT_TIMEOUT 뒤에 멈춘다 (시험에서는 3초)
+                # 저장소는 _GIT_TIMEOUT 뒤에 멈춘다 (시험에서는 3초). 커밋이 없는 저장소의 FIFO 는 git 이 시작할 때는 열지
+                # 않고 걷기 뒤의 cat-file 이 여는 multi-pack-index 자리에 둔다: git 2.56 은 저장소를 여는 명령마다 시작할 때
+                # alternates 를 열어 걷기 전에 멈추고, reflog 자리의 FIFO 는 git 이 말없이 건너뛰어 순서를 시험하지 못한다
                 if hasattr(os, "mkfifo"):
                     saved_timeout, _GIT_TIMEOUT = _GIT_TIMEOUT, 3
                     try:
                         ok(Path(d), "init", "-q", "ff-none")
-                        os.mkfifo(Path(d) / "ff-none" / ".git" / "objects" / "info" / "alternates")
+                        os.mkfifo(Path(d) / "ff-none" / ".git" / "objects" / "pack" / "multi-pack-index")
                         why = reason(Path(d).resolve() / "ff-none" / "new") or ""
                         assert "보통 파일이 아니다" in why, f"객체 폴더 안의 FIFO 를 걷기에서 거부하지 않았다: {why}"
                         r = Path(d).resolve() / "ff-commit"
