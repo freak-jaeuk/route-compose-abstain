@@ -282,17 +282,19 @@ def _head_commit(top: Path) -> str | None:
 def _maybe_commit(top: Path, noise: set[str]) -> str | None:
     """HEAD 가 커밋을 가리키지 않는 체크아웃 top 이 커밋이 없는 저장소인지 확인하지 못한 이유. 확인되면 None.
 
-    git 은 읽지 못한 ref·reflog·pack 파일과 제 색인(.idx)이 없는 pack 을 대개 아무 말 없이 건너뛰므로, 먼저 저장소의
-    ref·reflog·객체 폴더(다른 worktree 의 것도)의 모든 파일이 읽을 수 있는 보통 파일이고(FIFO 는 git 이 열다 멈춘다)
-    모든 pack 에 제 색인이 있는지 본다(_pack_ok). 그 안의 폴더 링크는 따라가지 않으므로(제 폴더를 가리키는 링크
-    둘이면 끝없이 돈다) 있으면 확인하지 못한 것으로 본다. 그다음 ref·reflog 가 커밋에 닿지 않고, 객체 저장소에 커밋
-    객체도 읽지 못한 객체도 없고, git 이 오류나 경고를 내지 않아야 한다(noise: 설정 경고처럼 git 이 어느 명령에나
-    붙이는 줄은 뺀다). objects/info/alternates 가 있는 저장소(다른 저장소의 객체 폴더를 빌려 쓴다; 빈 파일이어도)는 그
-    폴더를 확인하지 않으므로 확인하지 못한 것으로 본다: 그 폴더를 열지 못하면 git 은 오류 줄만 내고 그 폴더 없이 답하는데,
-    git 2.56 은 (2.47 과 달리) 그 줄을 저장소를 여는 모든 명령에 붙여 noise 로 걸러진다. ref·reflog·색인을 모두 잃고
-    커밋 객체도 잃은 저장소는 커밋이 없는 저장소와 구별하지 못한다. 커밋 객체가 내용이 깨진 색인(제 pack 의 체크섬은
-    맞지만 오프셋이 틀린 색인)을 가진 pack 에만 남은 저장소도 그렇다: git 은 객체를 읽을 때 색인을 검사하지 않아 커밋을
-    다른 객체로 읽는다(git verify-pack 은 알아본다).
+    git 은 목록을 읽지 못한 ref 폴더, 읽지 못한 reflog·reftable·pack 파일과 제 색인(.idx)이 없는 pack 을 대개 아무 말
+    없이 건너뛰므로, 먼저 저장소의 ref·reflog·객체 폴더(다른 worktree 의 것도)의 모든 파일이 읽을 수 있는 보통
+    파일이고(FIFO 는 git 이 열다 멈춘다) 모든 pack 에 제 색인이 있는지 본다(_pack_ok). 그 안의 폴더 링크는 따라가지
+    않으므로(제 폴더를 가리키는 링크 둘이면 끝없이 돈다) 있으면 확인하지 못한 것으로 본다. 그다음 ref·reflog 가 커밋에
+    닿지 않고, 객체 저장소에 커밋 객체도 읽지 못한 객체도 없고, git 이 오류나 경고를 내지 않아야 한다(noise: 설정
+    경고처럼 git 이 어느 명령에나 붙이는 줄은 뺀다). objects/info/alternates 가 있는 저장소(다른 저장소의 객체 폴더를
+    빌려 쓴다; 빈 파일이어도)는 그 폴더를 확인하지 않으므로 확인하지 못한 것으로 본다: 그 폴더를 열지 못하면 git 은 오류
+    줄만 내고 그 폴더 없이 답하는데, git 2.56 은 (2.47 과 달리) 그 줄을 저장소를 여는 모든 명령에 붙여 noise 로
+    걸러진다. ref·reflog·HEAD 를 바깥 폴더에 두는 저장소(git 2.54 부터 extensions.refStorage 에 files://·reftable:// 로
+    적는다)도 그 폴더를 걷지 않으므로 확인하지 못한 것으로 본다(git 은 거기서 읽지 못한 ref 폴더·reflog·reftable
+    파일이나 사라진 폴더에 아무 말이 없다). ref·reflog·색인을 모두 잃고 커밋 객체도 잃은 저장소는 커밋이 없는 저장소와
+    구별하지 못한다. 커밋 객체가 내용이 깨진 색인(제 pack 의 체크섬은 맞지만 오프셋이 틀린 색인)을 가진 pack 에만 남은
+    저장소도 그렇다: git 은 객체를 읽을 때 색인을 검사하지 않아 커밋을 다른 객체로 읽는다(git verify-pack 은 알아본다).
     """
     r = _git(top, "rev-parse", "--git-common-dir")   # 다른 worktree 의 HEAD·reflog 도 이 폴더의 worktrees/ 아래에 있다
     if r.returncode:
@@ -315,6 +317,11 @@ def _maybe_commit(top: Path, noise: set[str]) -> str | None:
             return bad[0]
     if os.path.lexists(alternates := common / "objects" / "info" / "alternates"):
         return f"{alternates} 가 있다 — 빌려 쓰는 다른 저장소의 객체 폴더는 확인하지 않는다"
+    r = _git(top, "config", "--local", "--get-all", "extensions.refstorage")   # git 도 저장소 제 설정 파일에서만 읽는다
+    if r.returncode not in (0, 1):   # 1: 적힌 값이 없다
+        return f"git config 실패: {os.fsdecode(r.stderr).strip()}"
+    if "://" in (where := os.fsdecode(r.stdout).strip()):
+        return f"ref 를 둘 곳을 extensions.refStorage 에 따로 적었다({where}) — 그곳은 확인하지 않는다"
     for cmd, found in ((("rev-list", "-n1", "--all", "--reflog"), "다른 ref 나 reflog 에 커밋이 있다"),
                        (("cat-file", "--batch-all-objects", "--batch-check=%(objecttype)"),
                         "ref·reflog 로는 닿지 않는 커밋 객체나 읽지 못한 객체가 있다")):
@@ -969,6 +976,32 @@ if __name__ == "__main__":
                 assert refused(borrow / "new"), "빌려 쓰는 객체 폴더를 열 수 없을 때 커밋이 없는 저장소로 보았다"
                 (Path(d) / "no-objects").mkdir()   # 열 수 있어도 그 안은 확인하지 않는다
                 assert refused(borrow / "new"), "빌려 쓰는 객체 폴더를 확인하지 않고 커밋이 없는 저장소로 보았다"
+                # git 2.54 부터 ref·reflog·HEAD 를 바깥 폴더에 둘 수 있다(extensions.refStorage = files://<폴더>). 그 폴더는
+                # 걷지 않으니 커밋이 없는 저장소도 멈춘다. 만드는 길(GIT_REFERENCE_BACKEND)을 모르는 git 은 보통 저장소를 만든다
+                (Path(d) / "ext-refs").mkdir()
+                r = subprocess.run(["git", "-C", d, "init", "-q", "extref"], capture_output=True,
+                                   env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+                                   | {"GIT_REFERENCE_BACKEND": f"files://{Path(d).resolve() / 'ext-refs'}"})
+                assert not r.returncode, f"git init 실패: {os.fsdecode(r.stderr).strip()}"
+                if (Path(d) / "ext-refs" / "HEAD").exists():   # git 이 바깥 폴더에 ref 를 두었다
+                    assert refused(Path(d).resolve() / "extref" / "new"), \
+                        "ref 를 둔 바깥 폴더를 확인하지 않고 커밋이 없는 저장소로 보았다"
+                else:
+                    skipped.append("ref 를 바깥 폴더에 둔 저장소(이 git 은 GIT_REFERENCE_BACKEND 를 모른다)")
+                # git 은 extensions.refStorage 를 저장소 제 설정 파일에서만 읽으니 전역 설정의 값으로는 멈추지 않는다
+                (Path(d).resolve() / ".gitconfig").write_text("[extensions]\n\trefStorage = files:///nowhere\n", encoding="utf-8")
+                try:
+                    assert not refused(Path(d).resolve() / "sp " / "new"), "전역 설정의 extensions.refStorage 로 거부했다"
+                finally:
+                    (Path(d).resolve() / ".gitconfig").unlink()
+                # git config 가 실패하면 extensions.refStorage 를 모르니 멈춘다
+                saved_git, _git = _git, lambda top, *a: (subprocess.CompletedProcess(a, 3, b"", b"x") if a[:1] == ("config",)
+                                                         else saved_git(top, *a))
+                try:
+                    why = reason(Path(d).resolve() / "sp " / "new") or ""
+                finally:
+                    _git = saved_git
+                assert "git config 실패" in why, f"git config 가 실패했는데 커밋이 없는 저장소로 보았다: {why}"
                 # ref·reflog·객체 폴더 안의 폴더 링크는 따라가지 않으므로(고리면 끝없이 돈다) 그 너머를 확인하지 못한다
                 ok(Path(d), "init", "-q", "linked")
                 linked = Path(d).resolve() / "linked"
