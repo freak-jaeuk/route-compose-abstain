@@ -35,6 +35,11 @@ _FEWSHOT = [
     ("코로나 백신 예약 방법 알려줘", '{"route":"ABSTAIN","conf":0.8}'),
 ]
 
+# 답의 꼴은 말로 시키는 데 그치지 않고 서버가 지키게 한다(vLLM·SGLang 이 받는 response_format). 받지 않는 서버면 오류가 나고 규칙으로 폴백한다
+_FORMAT = {"type": "json_schema", "json_schema": {"name": "route", "strict": True, "schema": {
+    "type": "object", "properties": {"route": {"type": "string", "enum": ROUTES}, "conf": {"type": "number", "minimum": 0, "maximum": 1}},
+    "required": ["route", "conf"], "additionalProperties": False}}}
+
 # 규칙 폴백 키워드
 _KW = {
     "SQL": ["발생", "건수", "추이", "통계", "시도별", "지역별", "몇 명", "몇건", "명이"],
@@ -63,7 +68,8 @@ def llm_route(q: str) -> tuple[str, float, int, int, str | None]:
     for u, a in _FEWSHOT:
         msgs += [{"role": "user", "content": u}, {"role": "assistant", "content": a}]
     msgs.append({"role": "user", "content": q})
-    res = llm.chat_json(msgs, max_tokens=384)
+    # 꼴을 말로만 시키고 384 토큰을 주었을 때는 gpt-oss-20b 가 개발 질문 5,433개 가운데 446개에서 생각만 하다 끊기거나 JSON 을 내지 않았다. 이러면 83개다
+    res = llm.chat_json(msgs, max_tokens=1024, response_format=_FORMAT)
     j = res["json"]
     route = j.get("route", "ABSTAIN")
     if route not in ROUTES:   # 없거나 모르는 경로는 ABSTAIN(거절 쪽으로 간다, docs/TECHNICAL_OVERVIEW.md)
@@ -119,6 +125,10 @@ if __name__ == "__main__":
     for j, want in (({"route": "SQL", "conf": 1}, "SQL"), ({"route": "sql", "conf": 0.9}, "ABSTAIN"),
                     ({"conf": 0.9}, "ABSTAIN")):
         assert ask(j) == ("llm", want), j
+    sent = []
+    with mock.patch.object(llm, "chat_json", lambda m, **k: sent.append(k) or {"json": {"route": "SQL", "conf": 1}, "tokens_in": 1, "tokens_out": 1}):
+        llm_route("2023년 시도별 수두 발생 건수")
+    assert sent[0]["max_tokens"] == 1024 and sent[0]["response_format"]["json_schema"]["schema"]["properties"]["route"]["enum"] == ROUTES, sent
     if llm.ping():
         print("--- LLM 라우터 ---")
         for q, exp in cases.items():

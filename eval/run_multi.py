@@ -1,6 +1,7 @@
 """여러 부분으로 된 질문을 세 방식으로 돌려 견준다. 질문 글은 찍지 않는다.
 
     rule   규칙판(rca.workflow) — LLM 없음
+    router 규칙판과 같고 경로만 LLM 이 고른다(데모 서버의 기본 설정). LLM 이 실패하면 규칙으로 고른다(데모와 같다. trace 의 route 줄 via 에 남는다)
     single 에이전트 하나가 저장소 도구 셋을 직접 부른다(rca.multi.run_single)
     multi  감독이 담당 셋(통계·법령·관계)에게 맡긴다(rca.multi.run_multi)
     single_nocheck·multi_nocheck  위 둘에서 확인 담당(찾은 근거가 물음의 답인지 보는 LLM)만 뺀 것
@@ -61,7 +62,7 @@ def run_one(name: str, fn, rep: int, row: dict, tr, agents) -> dict:
     from rca.trace import read_traces
     t = time.perf_counter()
     with tr.query(row["qid"]) as summ:
-        st = fn(row["question"], row["qid"], tr, agents, system=name, generate=name != "rule")
+        st = fn(row["question"], row["qid"], tr, agents, system=name, generate=name not in ("rule", "router"))
         summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence, abstain_reason=st.abstain_reason, route_pred=st.route_pred,
                     route_conf=st.route_conf, cited=st.cited, engine=name, data=DATA)
     sec = time.perf_counter() - t
@@ -134,7 +135,7 @@ def report(rows: list[dict]) -> str:
     for name in dict.fromkeys(r["sys"] for r in rows if r["writer"]):
         got = [r["answerable"] for r in rows if r["sys"] == name and r["writer"]]
         out.append(f"{name}, 글쓴이가 거절한 것: 답할 수 없는 질문 {len(got) - sum(got)}번, 답할 수 있는 질문 {sum(got)}번")
-    for a, b in (("multi", "single"), ("multi", "rule"), ("single", "rule"), ("multi", "multi_nocheck"), ("single", "single_nocheck")):
+    for a, b in (("multi", "single"), ("multi", "rule"), ("single", "rule"), ("router", "rule"), ("single", "router"), ("multi", "router"), ("multi", "multi_nocheck"), ("single", "single_nocheck")):
         if {a, b} <= names:
             for what, hit in (("옳은 결과", lambda r: r["outcome"] in GOOD), ("해로운 답", lambda r: r["outcome"] == "harmful")):
                 out.append("{} − {}, {}: {:+.1f}%p [{:+.1f}, {:+.1f}]".format(a, b, what, *spread(rows, a, b, hit)))
@@ -163,13 +164,13 @@ def main() -> None:
     from rca.workflow import run_query_graph
     qa = Path(a.qa).read_bytes()
     rows = [json.loads(l) for l in qa.decode().split("\n") if l.strip()]
-    systems = {"rule": partial(run_query_graph, use_llm=False)}
+    systems = {"rule": partial(run_query_graph, use_llm=False), "router": partial(run_query_graph, use_llm=True)}
     names = ["multi:" + "+".join(s) for k in range(4) for s in itertools.combinations(LEGS, k)] if a.teams else a.sys.split(",")
-    if set(names) - {"rule"}:
+    if set(names) - {"rule"} and not llm.ping():
+        sys.exit(f"LLM 서버가 없다: {llm.BASE}")
+    if set(names) - {"rule", "router"}:
         from rca.multi import BUDGET, run_multi, run_single   # langchain 이 필요하다
         BUDGET["deadline_ms"] = 10 ** 9
-        if not llm.ping():
-            sys.exit(f"LLM 서버가 없다: {llm.BASE}")
         systems |= {"single": run_single, "multi": run_multi, "single_nocheck": partial(run_single, check=False), "multi_nocheck": partial(run_multi, check=False)}
         systems |= {n: partial(run_multi, team=tuple(n.partition(":")[2].split("+"))) for n in names if ":" in n}
     if bad := set(names) - set(systems):

@@ -1,7 +1,7 @@
 """vLLM 과 SGLang 응답 속도 비교. 같은 모델, 같은 GPU, 같은 프롬프트로 두 서버를 재고 정확도가 유지되는지도 함께 본다.
 
 프롬프트는 RCA 가 실제로 LLM 에 보내는 두 가지를 그대로 쓴다.
-- route  : 라우터의 few-shot 프롬프트(60문항, max_tokens 384)
+- route  : 라우터의 few-shot 프롬프트(60문항, max_tokens 1024, 답의 꼴을 강제하는 response_format 도 그대로 보낸다)
 - answer : 근거를 붙인 답변 생성 프롬프트(proposed 조건에서 답변한 문항, max_tokens 2000)
 
 용례 (저장소 루트에서):
@@ -36,7 +36,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_TOKENS = {"route": 384, "answer": 2000}   # router.llm_route, orchestrator._generate 와 같은 값
+MAX_TOKENS = {"route": 1024, "answer": 2000}   # router.llm_route, orchestrator._generate 와 같은 값
 METRICS = ("ttft", "ttfa", "e2e")
 
 
@@ -57,15 +57,15 @@ def cmd_prompts(a: argparse.Namespace) -> None:
 
     def capture(reply: dict):
         def fake(messages, max_tokens=512, **kw):
-            seen.append((messages, max_tokens))
+            seen.append((messages, max_tokens, kw))
             return {"content": json.dumps(reply), "json": reply, "tokens_in": 0, "tokens_out": 0, "model": None}
         return fake
 
     def take(kind: str, g: dict) -> None:
-        for messages, max_tokens in seen:
+        for messages, max_tokens, extra in seen:
             if max_tokens != MAX_TOKENS[kind]:
                 sys.exit(f"{kind} 의 max_tokens 가 {max_tokens} 로 바뀌었다. MAX_TOKENS 를 고쳐야 한다")
-            rows.append({"kind": kind, "qid": g["qid"], "route_label": g["route_label"], "messages": messages})
+            rows.append({"kind": kind, "qid": g["qid"], "route_label": g["route_label"], "messages": messages, "extra": extra})
         seen.clear()
 
     with mock.patch.object(llm, "chat_json", capture({"route": "SQL", "conf": 0.9})):
@@ -93,10 +93,10 @@ def cmd_prompts(a: argparse.Namespace) -> None:
 
 
 # ── 2) 측정 ─────────────────────────────────────────────────
-def call(base: str, model: str, messages: list[dict], max_tokens: int, timeout: float) -> dict:
+def call(base: str, model: str, messages: list[dict], max_tokens: int, timeout: float, extra: dict | None = None) -> dict:
     """스트리밍 호출 하나. 실패해도 예외를 내지 않고 error 에 적는다(실패도 결과다)."""
     body = json.dumps({"model": model, "messages": messages, "temperature": 0.0, "max_tokens": max_tokens,
-                       "stream": True, "stream_options": {"include_usage": True}}).encode()
+                       "stream": True, "stream_options": {"include_usage": True}, **(extra or {})}).encode()
     req = urllib.request.Request(f"{base}/chat/completions", data=body, headers={"Content-Type": "application/json"})
     r = {"ttft": None, "ttfa": None, "e2e": None, "tokens_in": 0, "tokens_out": 0, "finish": None, "content": "",
          "error": None}
@@ -174,7 +174,7 @@ def cmd_run(a: argparse.Namespace) -> None:
 
                 def one(p: dict) -> dict:
                     tag = f"r{rnd}c{conc}-{p['qid']}"
-                    res = call(base, model, tagged(p["messages"], tag), MAX_TOKENS[kind], a.timeout)
+                    res = call(base, model, tagged(p["messages"], tag), MAX_TOKENS[kind], a.timeout, p.get("extra"))
                     j = parse(res["content"])
                     return {"round": rnd, "conc": conc, "kind": kind, "qid": p["qid"], **res, "json_ok": j is not None,
                             "route": (j or {}).get("route") if kind == "route" else None,

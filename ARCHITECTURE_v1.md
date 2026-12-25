@@ -24,7 +24,7 @@ Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Resu
 >   evidence, and the demo LLM's "supported?" answer only lowers confidence to 0.1. The Document Agent searches article
 >   chunks of the Act only (JSONL built from the statute JSON), with one chunking mode. The Graph Agent has 3 templates, chosen by rules, and no free-form fallback.
 >   The encoder and oracle routers are not built. The rule router counts keywords per route (no regex or schema
->   vocabulary), and the LLM router parses the text from the first `{` to the last `}` of a free-text reply as one JSON object and falls back to the rules if that fails (no structured-output mode).
+>   vocabulary), and the LLM router asks the server for a fixed JSON schema, parses the text from the first `{` to the last `}` of the reply as one JSON object, and falls back to the rules if that fails.
 > - **§6** — The tool contract is not built: no MCP tool schemas exist in code, and the orchestrator calls three tools
 >   in-process with inputs and outputs that differ from the table. `inspect_schema` exists only as an unused stub in
 >   `src/rca/demo.py`; `verify_evidence` does not exist.

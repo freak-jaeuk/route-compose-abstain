@@ -93,7 +93,7 @@ The router classifies a query into 5 paths and emits a confidence. There is no f
 | Variant | Implementation | Status |
 |---|---|---|
 | `rules` | keyword counts per route: no keyword → ABSTAIN (0.25); SQL and DOCUMENT keywords together → COMPOSITE (0.6); otherwise the route with the most hits, confidence 0.55 + 0.15 per hit, at most 0.9 | built; the only router the evaluation uses |
-| `llm` | few-shot; the reply is free text, the route is read from the span between its first `{` and its last `}`, and unknown routes become ABSTAIN (no schema-constrained output) | built; demo server only, with a fallback to `rules` |
+| `llm` | few-shot; the request carries a JSON schema (`response_format`) that the server enforces, the route is read from the span between the reply's first `{` and its last `}`, and unknown routes become ABSTAIN | built; demo server only, with a fallback to `rules` |
 | `encoder` | bge-m3 embedding → logistic regression | planned, not built |
 | `oracle` | gold labels injected | planned, not built |
 
