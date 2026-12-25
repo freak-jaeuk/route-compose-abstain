@@ -153,6 +153,17 @@ Statute search has no score floor here: the agent reads what was found and the c
 
 Tested with gpt-oss-20b on vLLM 0.35.0, started with `--reasoning-parser openai_gptoss --enable-auto-tool-choice --tool-call-parser openai`. The engines ask for one tool call per reply (`tool_choice="required"`), send the model's reasoning back to it, and rewrite `\uXXXX` in tool arguments as Korean text; without the last two the model repeats calls or garbles names.
 
+**Why vLLM.** `eval/bench_llm_backend.py` compared vLLM 0.35.0 and SGLang 1.0.1 on 2026-12-24: gpt-oss-20b on one H100 NVL that other jobs also used, one server at a time, the same KV-cache size and context length, 60 routing prompts (at most 384 output tokens) and 34 answer prompts (at most 2,000) of the demo sent three times each, and two runs per server and build.
+
+| Prompt | Requests at a time | vLLM | SGLang, default build | SGLang, recommended build (cu134) | Result |
+|---|---|---|---|---|---|
+| routing | 1 | 0.49 / 0.49 | 0.41 / 0.40 | 0.40 / 0.38 | SGLang 16–24% faster |
+| answer | 1 | 0.77 / 0.77 | 0.70 / 0.70 | 0.66 / 0.71 | SGLang 8–14% faster |
+| routing | 8 | 0.76 / 0.77 | 0.65 / 0.67 | 0.64 / 0.63 | SGLang 12–18% faster |
+| answer | 8 | 1.32 / 1.27 | 1.22 / 1.27 | 1.32 / 1.23 | no clear difference (the 95% intervals include 0) |
+
+The figures are median seconds per request, run 1 / run 2. Routing accuracy was about equal (145 and 145 of 180 on vLLM, 142 and 144 on SGLang, one request at a time). vLLM was chosen although it is slower, because SGLang sometimes drops a tool call that the model made and the agent engines cannot go on without it: 15 requests whose call had been lost on SGLang were sent to each server twice more, and SGLang passed on 0 of the 24 calls the model made, vLLM 21 of 21. Those requests were picked because they had failed, so this is not a failure rate. The raw output is not in the repository.
+
 ---
 
 ## 4. Technology Stack (with roles)
