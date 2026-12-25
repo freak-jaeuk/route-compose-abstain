@@ -122,8 +122,9 @@ PYTHONPATH=src python eval/run_multi.py --out eval/out/multi1
 # need locally built data (the structured store and document chunks, the raw statistics CSVs) are
 # reported as skipped when those files are absent. CI (.github/workflows/checks.yml) runs it on every
 # push and pull request, together with make_results.py --check, the self-checks of src/rca/state.py,
-# src/rca/trace.py, src/rca/tools/sql.py, src/rca/tools/statute.py, eval/score_multi.py and eval/run_multi.py, and a byte-compile
-# of src/, eval/ and scripts/.
+# src/rca/trace.py, src/rca/tools/sql.py, src/rca/tools/statute.py, eval/score_multi.py and eval/run_multi.py, the self-tests of three analysis scripts, and a byte-compile
+# of src/, eval/ and scripts/. A second job runs the pipeline's own self-checks (parsing, gates, both engines, API, agents)
+# with scripted tools and a fake LLM.
 python eval/check_paper_numbers.py
 ```
 
