@@ -1021,7 +1021,9 @@ def selftest() -> None:
         put = lambda name, x: (d / name).write_text(json.dumps(x, ensure_ascii=False), encoding="utf-8")
         for name, x in (("t.json", text), ("e.json", {"articles": [], "disease_years": []}), ("p.jsonl", {"q": "저장소 밖의 지은 문항"})):
             put(name, x)
-        later, here, write = [], {"OUT": d / "s.jsonl", "TEXT": d / "t.json", "EXCLUDE": d / "e.json"}, ("--prior", str(d / "p.jsonl"))
+        real = const
+        at_freeze = lambda path, name: RUN_SETTINGS["retrieval"]["reranker_floor"] if name == "_RERANK_MIN" else real(path, name)      # 재순위 하한은 동결 뒤에 낮췄다
+        later, here, write = [], {"OUT": d / "s.jsonl", "TEXT": d / "t.json", "EXCLUDE": d / "e.json", "const": at_freeze}, ("--prior", str(d / "p.jsonl"))
 
         def cli(*argv, **more) -> str:
             with mock.patch.dict(globals(), here, code_lines=lambda: later, **more), mock.patch.object(sys, "argv", ["x", *argv]):

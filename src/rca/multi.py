@@ -966,7 +966,7 @@ def _fetch(run: Run, leg: str, kind: str, parts: list[int], clause: str, context
             text += f"\n그 밖에 찾은 조문(번호로 찾으면 글이 나온다): {', '.join(rest)}"
         if _PUNISH.search(q.say(parts, full=False)) and (bad := penalties(run, nos, parts)):
             text += "\n위 조문을 어긴 벌칙:\n" + "\n".join(bad)
-    if leg == "DOCUMENT" and ctx.best < O._RERANK_MIN and (other := q.graded(clause)) != clause:   # 조문은 병 이름이 아니라 급으로 말한다
+    if leg == "DOCUMENT" and ctx.best < 0.15 and (other := q.graded(clause)) != clause:   # 조문은 병 이름이 아니라 급으로 말한다
         text += "\n" + _fetch(run, leg, kind, parts, other)
     return text
 

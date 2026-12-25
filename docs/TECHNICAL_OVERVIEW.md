@@ -168,7 +168,7 @@ Statute JSON (법제처 API, the Act only)
      ├── BM25 (bm25s + kiwipiepy morphological tokenizer)   ← without morphology, BM25 is meaningless for Korean
      └── Dense (BGE-m3-ko embeddings, in-memory NumPy array)
   → At query time: BM25 top-30, then dense top-30 → RRF fusion (k = 60, unweighted)
-  → Cross-encoder rerank (bge-reranker-v2-m3-ko, top-30 → top-5; chunks scoring below 0.15 are dropped)
+  → Cross-encoder rerank (bge-reranker-v2-m3-ko, top-30 → top-5; chunks scoring below 0.02 are dropped)
   → If any chunk is left, an article asked about by its number comes first (`tools/statute.py`)
   → Return whole chunks as evidence (the orchestrator keeps the top 3, besides the article asked about by its number)
 ```

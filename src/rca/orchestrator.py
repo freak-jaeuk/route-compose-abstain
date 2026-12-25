@@ -45,7 +45,7 @@ ALL_TRIGGERS = frozenset({
     "LOW_ROUTER_CONFIDENCE", "BUDGET_EXCEEDED",
 })
 
-_RERANK_MIN = 0.15     # 문서 rerank 점수 하한 (근거 게이트)
+_RERANK_MIN = 0.02     # 문서 rerank 점수 하한 (근거 게이트). 답 없는 개발 질문은 0.02 와 0.15 사이에 거의 없다(docs/IMPLEMENTATION.md §7)
 
 
 class Agents:
