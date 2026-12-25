@@ -12,7 +12,7 @@ ladybug>=0.18   # kuzu 상류 아카이브(2025-10) 후속 포크
 # retrieval
 sentence-transformers>=3.0
 bm25s>=0.3
-kiwipiepy>=0.17
+kiwipiepy>=0.17,<0.24        # 0.24 and later cut some word endings differently, so rca.multi splits questions wrongly
 
 # analysis
 numpy>=1.26
