@@ -35,7 +35,7 @@ TABLE = "infectious_stats"
 COLS = {"year", "grade", "disease_code", "disease", "region", "cases"}
 AGG = {"sum", "by_year", "by_region", "raw"}
 YEAR_MIN, YEAR_MAX = 2015, 2026
-PARTIAL_YEAR, AS_OF = 2026, "2026-08-07"   # 저장소를 다시 지은 날. 그해 수치는 그날까지의 부분 집계다
+PARTIAL_YEAR, AS_OF = 2026, "2026-08-06"   # 포털에서 통계를 받은 날(저장소는 다음 날 지었다). 그해 수치는 그날까지의 부분 집계다
 AGG_REGIONS = {"전국"}                  # 유일한 집계행. 시도 목록과 섞으면 이중집계
 # 시도가 아닌 실측 행. 전국 합계에는 들어 있다. '미상'은 시도 비교에서 늘 뺀다. '전남광주'는 현행 뷰에서 2025년까지
 # 0(−1 표식 해 제외)이고 2026년에는 19개 질병에 전남·광주와 별개의 값이 있으므로, by_region 은 이 칸의 합이 0보다

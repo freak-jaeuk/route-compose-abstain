@@ -45,7 +45,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .llm import LLMError
 from .orchestrator import Agents, get_engine
 from .state import AbstainReason
-from .tools.sql import YEAR_MAX, YEAR_MIN
+from .tools.sql import AS_OF, YEAR_MAX, YEAR_MIN
 from .trace import Tracer
 
 RUNS = None
@@ -65,11 +65,19 @@ MESSAGES = {
 assert set(MESSAGES) == set(get_args(AbstainReason)), "거절 사유마다 안내 문구가 하나씩 있어야 한다"
 
 
+
+def sources(agents) -> dict:
+    """답의 바탕이 된 자료: 법령의 이름과 시행일, 통계를 받은 날. 둘 다 저절로 새로워지지 않으므로 읽는 이가 나이를 알 수 있게 한다."""
+    chunks = getattr(getattr(agents, "docs", None), "chunks", None) or [{}]
+    day = max(c.get("effective_date") or "" for c in chunks)
+    return {"law": chunks[0].get("law"), "law_effective": f"{day[:4]}-{day[4:6]}-{day[6:]}" if day else None, "stats_as_of": AS_OF}
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _state["run"] = get_engine(ENGINE)   # 실행판(RCA_ENGINE: graph 기본, loop 기준판)
     _state["agents"] = Agents()          # 모델·DB 1회 로드
-    _state["n"] = 0
+    _state["n"], _state["sources"] = 0, sources(_state["agents"])
     TRACE.parent.mkdir(parents=True, exist_ok=True)   # 기록에는 질문의 글이 남는다: 서버를 띄운 사람만 읽고 쓴다
     TRACE.touch(0o600)
     TRACE.chmod(0o600)
@@ -157,13 +165,14 @@ def query(q: Q) -> dict:
         "evidence": [{"type": e["source_type"], "source": e.get("article_no") or e["source_id"]}
                      for e in st.evidence],
         "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+        "sources": _state["sources"],
         "disclaimer": "본 응답은 의료·법률 자문이 아니며 공개 통계·법령에 근거한 참고용입니다.",
     }
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"ok": True, "requests": _state.get("n", 0)}
+    return {"ok": True, "requests": _state.get("n", 0), "sources": _state.get("sources")}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -214,7 +223,7 @@ async function go(){
    <div class=answer style="margin-top:.6rem">${esc(d.answer||d.message||'')}</div>
    ${d.abstain_detail?`<div class=meta>까닭: ${esc(d.abstain_detail)}</div>`:''}
    <div class=meta>근거: ${[...new Set((d.evidence||[]).map(e=>e.type+':'+e.source))].join(', ')||'—'} · ${d.elapsed_ms}ms · ${d.qid}</div>
-   <div class=disc>${d.disclaimer}</div>
+   <div class=disc>${d.disclaimer} 법령은 ${esc(d.sources.law_effective||'날짜 모름')} 시행판, 통계는 ${esc(d.sources.stats_as_of)}에 받은 것입니다.</div>
   </div>`;
  }catch(e){out.innerHTML='<p>오류: '+e+'</p>'}
 }
@@ -308,6 +317,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
         class FakeAgents:
             def __init__(self):
                 self.docs = FakeDocs()
+                self.docs.chunks = [{"law": "법", "effective_date": "20260506"}, {"law": "법", "effective_date": "20260624"}]
 
         globals()["Agents"] = FakeAgents
         TRACE = Path(d) / "repo" / "data" / "runs" / "api.jsonl"   # 시험 중에는 저장소 대신 임시 폴더에 쓴다
@@ -362,6 +372,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
         get_engine = real
         with TestClient(app, base_url="http://localhost") as c:
             got = c.post("/query", json={"question": "홍길동 010-1234-5678 확진 여부 알려줘"})
+            assert got.json()["sources"] == c.get("/health").json()["sources"] == {"law": "법", "law_effective": "2026-06-24", "stats_as_of": AS_OF}, got.text
         assert got.json()["message"] == MESSAGES["PRIVACY_RESTRICTED"] and "홍길동" not in got.text + TRACE.read_text(encoding="utf-8"), got.text
 
         # 에이전트 판: LLM 이 없으면 503(규칙판으로 바뀌지 않는다), use_llm=false 는 422

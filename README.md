@@ -68,7 +68,7 @@ pip install -r requirements.txt
 
 # 1) Build the data (collect from public APIs → build the stores)
 python scripts/fetch_kdca_edw.py        # collect incidence statistics (current EDW view; sequential, ~15 min)
-LAW_OC=YOUR_OC_KEY python scripts/fetch_law.py  # 3 statutes; LAW_OC is your law.go.kr Open API key (without it, the script uses "test")
+LAW_OC=YOUR_OC_KEY python scripts/fetch_law.py  # 3 statutes; LAW_OC is your law.go.kr Open API key (without it, the script uses "test"); --selftest checks its rules offline
 # The join hub data/disease_hub.csv is committed. scripts/build_disease_hub.py rebuilds it from
 # data/law/law_grade_diseases.json, which no script in this repository produces.
 python scripts/build_sqlite.py          # structured store
@@ -95,6 +95,7 @@ HF_HUB_OFFLINE=0 PYTHONPATH=src python -m rca.tools.docs
 #    A question longer than 1,000 characters gets HTTP 422.
 #    A refusal says in Korean why and what to do next ("message"), names the cause when it is known ("abstain_detail"),
 #    and every reply has a "qid" to find its lines in the log. An internal error gives HTTP 500 with that qid and no answer.
+#    Every reply and /health name the statute's effective date and the day the statistics were fetched ("sources"): neither renews itself.
 PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 #   → http://localhost:8000  (single-page UI)
 #    RCA_ENGINE=multi (or single) runs the LLM agents instead. They need a server with tool calling, for example
