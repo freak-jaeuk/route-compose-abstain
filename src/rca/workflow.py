@@ -5,7 +5,7 @@ orchestrator.run_query(반복문 판, 기준)를 노드 그래프로 옮긴 것�
     privacy_gate → router → sql·document·graph(경로 다리, 계획 순서대로; COMPOSITE = document 다음 sql)
                  → evidence_gate → compose,   어느 게이트든 막으면 → abstain
 다리 노드는 다리를 시작하기 전에 180초 시간 한도를 확인하고, 그 다리의 켜진 거절 사유가 나오면 바로 abstain 으로 간다.
-다리·라우터·답변 생성의 몸통은 orchestrator 의 함수(_leg·router.route·_generate)를 그대로 쓴다. 그래서 두 판이 같은
+다리·라우터·답변 생성의 몸통은 orchestrator 의 함수(_leg·route·_generate)를 그대로 쓴다. 그래서 두 판이 같은
 도구를 같은 순서로 부르고 같은 trace 줄을 쓴다. Tracer·도구·켜진 거절 사유는 config["configurable"] 로 들어오므로
 게이트 조합(Shapley 의 32조건)마다 다시 컴파일하지 않는다.
 
@@ -25,7 +25,6 @@ from langchain_core.tracers.context import tracing_v2_callback_var
 from langgraph.graph import END, START, StateGraph
 
 from . import orchestrator as O
-from . import router
 from .state import Budget, RunState
 from .tools import sql as sql_tool
 
@@ -53,9 +52,9 @@ def route(s: S, config) -> dict:
     """라우팅 + 라우터 신뢰도 게이트 + 계획(run_query 1·2단계)."""
     c, st = config["configurable"], s["st"]
     with c["tr"].step("route", {"q": st.question}, kind="llm") as rec:
-        r = router.route(st.question, use_llm=c["use_llm"])
+        r = O.route(st.question, c["agents"], c["use_llm"])
         rec["kind"] = "llm" if r["via"] == "llm" else r["via"]
-        rec["output"] = {"route": r["route"], "conf": r["conf"], "via": r["via"]}
+        rec["output"] = {k: r[k] for k in ("route", "conf", "via", "said") if k in r}
         rec["tokens_in"], rec["tokens_out"] = r["tokens_in"], r["tokens_out"]
         if r["via"] == "llm":
             rec["model"] = r.get("model")
@@ -85,7 +84,8 @@ def leg(s: S, config) -> dict:
 
 
 def evidence_gate(s: S, config) -> dict:
-    if not s["st"].evidence and "INSUFFICIENT_EVIDENCE" in config["configurable"]["on"]:
+    st = s["st"]
+    if not {x.lower() for x in st.plan} <= {e["source_type"] for e in st.evidence} and "INSUFFICIENT_EVIDENCE" in config["configurable"]["on"]:
         return {"stop": ("INSUFFICIENT_EVIDENCE", 0.1)}
     return {}
 
@@ -164,8 +164,11 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
     import json
     import tempfile
     from pathlib import Path
+    from types import SimpleNamespace
     from unittest import mock
 
+    from . import router
+    from .tools.statute import Look
     from .trace import Tracer
 
     # 다리·라우터·개인정보·시간 한도·답변 생성을 각본대로 흉내 내고, 두 판이 같은 RunState 와 같은 trace 를 내는지 본다.
@@ -181,9 +184,10 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
                     continue
                 SCRIPTS.append((route_, conf, False, dict(zip(legs, res)), late))
         SCRIPTS.append((route_, conf, True, {leg_: None for leg_ in legs}, None))
-    ON_SETS = [O.ALL_TRIGGERS, frozenset()] + [O.ALL_TRIGGERS - {t} for t in sorted(O.ALL_TRIGGERS)]
+    ON_SETS = [O.ALL_TRIGGERS, frozenset()] + [O.ALL_TRIGGERS - {t} for t in sorted(O.ALL_TRIGGERS)] + [
+        frozenset({"INSUFFICIENT_EVIDENCE", "SQL_EXECUTION_FAILURE", "SOURCE_CONFLICT", "BUDGET_EXCEEDED"})]   # 마지막은 근거 부족만 남긴 평가 조건(g5_E)
 
-    def run(fn, script, on, generate, d) -> tuple:
+    def run(fn, script, on, generate, d, agents=None) -> tuple:
         route_, conf, pii, results, late = script
         calls = {"n": 0}
 
@@ -212,7 +216,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
                     "route": route_, "conf": conf, "via": "rules", "tokens_in": 0, "tokens_out": 0}), \
                 mock.patch.object(O.llm, "ping", lambda timeout=5: False):
             with tr.query("q1") as summ:
-                st = fn("질문", "q1", tr, agents=None, abstain_on=on, use_llm=False, generate=generate)
+                st = fn("질문", "q1", tr, agents=agents, abstain_on=on, use_llm=False, generate=generate)
                 summ.update(verdict=st.verdict, abstain_reason=st.abstain_reason, cited=st.cited)
         rows = [{k: v for k, v in json.loads(x).items() if k not in ("latency_ms", "elapsed_ms")}
                 for x in tr.path.read_text(encoding="utf-8").split("\n") if x]
@@ -256,13 +260,30 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
         rec_srv.shutdown()
     assert not seen, f"추적 서버로 보냈다: {seen}"
 
-    n = 0
+    # 두 판이 같은 것만으로는 둘이 함께 틀린 것을 모르므로 뜻도 본다: ① 두 부분 질문은 부분마다 따로 물어 다 답할 때만 답한다
+    # ② 근거 부족 장치가 켜져 있으면 답에 계획한 경로의 근거가 다 있다 ③ 장치를 모두 끄면 늘 답한다
+    n, alone = 0, {}   # alone = (경로, 결과, 장치) → 그 부분만 물었을 때 답했나
     with tempfile.TemporaryDirectory() as d:
         for script in SCRIPTS:
+            route_, conf, pii, results, late = script
             for on in ON_SETS:
                 for generate in (False, True):
                     a, b = run(O.run_query, script, on, generate, d), run(run_query_graph, script, on, generate, d)
                     assert a == b, f"두 판이 다르다: {script}, on={sorted(on)}, generate={generate}\n{a}\n{b}"
                     n += 1
+                    st, said = a[0], a[0]["verdict"] == "ANSWER"
+                    if route_ in results and conf > 0.5 and not pii and late is None:
+                        alone[route_, results[route_], on] = said
+                    if route_ == "COMPOSITE" and not pii and late is None:
+                        assert said == all(alone[x, r, on] for x, r in results.items()), f"① 부분마다의 판정과 다르다: {script}, on={sorted(on)}"
+                    if said and "INSUFFICIENT_EVIDENCE" in on:
+                        assert {e["source_type"] for e in st["evidence"]} == {x.lower() for x in st["plan"]}, f"② 한 경로만으로 답했다: {script}, on={sorted(on)}"
+                    assert on or said, f"③ 장치를 모두 껐는데 거절했다: {script}"
+        # 번호로 물은 질문을 문서로 보내는 것(orchestrator.route)도 두 판이 같다
+        for look, script, want in ((Look(exact=True), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)), (Look(exact=True), ("DOCUMENT", 0.4, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)),
+                                   (Look(lead=((0,),)), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)), (Look(lead=((0,),), mixed=True), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("ABSTAIN", "ABSTAIN", "LOW_ROUTER_CONFIDENCE"))):
+            law = SimpleNamespace(docs=SimpleNamespace(look=lambda q: look))
+            a, b = (run(fn, script, O.ALL_TRIGGERS, False, d, law) for fn in ENGINES.values())
+            assert a == b and (a[0]["route_pred"], a[0]["verdict"], a[0]["abstain_reason"]) == want, (look, a, b)
     assert "privacy_gate" in APP.get_graph().draw_mermaid()
     print(f"workflow.py self-check OK — 각본 {len(SCRIPTS)}개 × 거절 조합 {len(ON_SETS)} × 생성 2 = {n}회 같음")

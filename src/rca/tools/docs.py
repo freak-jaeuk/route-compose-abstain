@@ -2,7 +2,9 @@
 
 파이프라인:
   질의 → BM25(kiwi 형태소) top-N  ┐
-       → dense(BGE-m3-ko) top-N   ┘→ RRF 융합 → cross-encoder rerank → top-k + 근거
+       → dense(BGE-m3-ko) top-N   ┘→ RRF 융합 → cross-encoder rerank → 고르기(statute.py) → top-k + 근거
+
+앞의 세 단계(rank)의 dense 와 rerank 는 모델이 하고, 고르기는 코드다: 조문 번호를 적은 질문은 저장소의 조문 목록과 맞댄다.
 
 한국어는 형태소 토크나이저 없이 BM25가 무의미하므로 kiwipiepy를 쓴다.
 dense/reranker는 기본 CPU에서 돈다(RCA_DEVICE 로 바꿀 수 있다).
@@ -10,7 +12,7 @@ dense/reranker는 기본 CPU에서 돈다(RCA_DEVICE 로 바꿀 수 있다).
 벡터, 청크마다 본문 sha256, 모델 이름)이고 행마다 본문 해시로 확인한다(DocAgent._load_or_build_emb). 기준 청크
 파일은 이 캐시가 아직 없으면 옛 캐시 law_emb.npy(해시 없음)를 읽는다.
 
-도구 진입점: DocAgent(...).search(query, k) → [{chunk_id, article_no, text, score, span}]
+도구 진입점: DocAgent(...).search(query, k) → [{chunk_id, article_no, text, score, via, span}]
 """
 
 from __future__ import annotations
@@ -23,6 +25,8 @@ import threading
 from pathlib import Path
 
 import numpy as np
+
+from . import statute
 
 # 장치는 환경에 맡긴다. 공유 GPU가 꽉 차 있으면 RCA_DEVICE=cpu로 내려 쓰고,
 # 여유가 있으면 GPU가 CPU 코어를 잡아먹지 않는다. 추론은 결정론적이라 결과는 같다.
@@ -100,6 +104,7 @@ class DocAgent:
         corpus_tokens = [_tokenize(c["text"], self.kiwi) for c in self.chunks]
         self.bm25 = bm25s.BM25()
         self.bm25.index(corpus_tokens)
+        self.statute = statute.Statute(self.chunks)
 
         self.emb = self._load_or_build_emb(rebuild)
 
@@ -151,11 +156,12 @@ class DocAgent:
             print(f"임베딩 캐시를 쓰지 못했다({e}) — 메모리의 벡터를 쓴다")
         return emb
 
-    def search(self, query: str, k: int = 5, cand: int = 30,
-               min_score: float | None = None) -> list[dict]:
-        """하이브리드 검색 + rerank. min_score 미만이면 빈 목록(→ 근거 불충분)."""
-        import bm25s
+    def look(self, query: str) -> statute.Look:
+        """질문에 적힌 조문 번호를 저장소의 조문 목록과 맞댄 것(모델을 쓰지 않는다)."""
+        return self.statute.look(query, lambda text: [(t.form, t.tag, t.start) for t in self.kiwi.tokenize(text)])
 
+    def rank(self, query: str, cand: int = 30) -> list[tuple[int, float]]:
+        """하이브리드 검색 + rerank. 후보 (청크 번호, 재순위 점수)를 점수가 높은 것부터."""
         q_tokens = _tokenize(query, self.kiwi)
         # BM25 후보. 말뭉치와 같은 kiwi 토큰을 그대로 준다(bm25s.tokenize 로 다시 자르면 영어 규칙이 '조'·'법' 같은
         # 한 글자 낱말과 숫자를 버리고 대문자 약어를 소문자로 바꿔 말뭉치 어휘와 어긋난다). retrieve 는 맞는 청크가 k 개보다
@@ -179,20 +185,21 @@ class DocAgent:
         pairs = [(query, self.chunks[i]["text"]) for i in top]
         # 넷씩: 길이가 다른 후보를 크게 묶으면 짧은 글까지 긴 글 길이로 채워 센다(CPU 시간 1300초 → 507초, 점수 차 3e-6 이하)
         scores = _rerank_model().predict(pairs, batch_size=4, show_progress_bar=False)
-        order = np.argsort(-np.asarray(scores))[:k]
+        return [(int(top[int(i)]), float(scores[int(i)])) for i in np.argsort(-np.asarray(scores))]
 
-        out = []
-        for rank_i in order:
-            idx = top[int(rank_i)]
-            c = self.chunks[idx]
-            sc = float(scores[int(rank_i)])
-            if min_score is not None and sc < min_score:
-                continue
-            out.append({"chunk_id": c["chunk_id"], "article_no": c["article_no"],
-                        "article_title": c["article_title"], "text": c["text"],
-                        "score": round(sc, 4), "span": [0, len(c["text"])],
-                        "source_id": c["chunk_id"]})
-        return out
+    def search(self, query: str, k: int = 5, cand: int = 30,
+               min_score: float | None = None) -> list[dict]:
+        """재순위가 높은 청크 k 개. min_score 를 주면 답의 근거로 쓸 것만 고른다: 조문의 내용을 번호로만 물었으면 모델을 부르지 않고
+        그 조문의 청크 전부, 아니면 min_score 이상인 것(없으면 빈 목록 → 근거 불충분). min_score 이상인 것이 하나라도 있으면 바로 물은 조문의
+        청크를 점수와 상관없이 맨 앞에 둔다(statute.choose)."""
+        if min_score is None:
+            rows = [(i, s, "search") for i, s in self.rank(query, cand)[:k]]
+        else:
+            look = self.look(query)
+            rows = [] if look.why else self.statute.choose(look, [] if look.exact else self.rank(query, cand), k, min_score)
+        return [{"chunk_id": c["chunk_id"], "article_no": c["article_no"], "article_title": c["article_title"], "text": c["text"],
+                 "score": None if s is None else round(s, 4), "via": via, "span": [0, len(c["text"])], "source_id": c["chunk_id"]}
+                for i, s, via in rows for c in [self.chunks[i]]]
 
 
 def _selfcheck_loading() -> None:
@@ -333,6 +340,19 @@ def _selfcheck_cache() -> None:
                     mock.patch(f"{__name__}._reranker", FakeRerank()):
                 DocAgent(p).search("감염병", k=2, cand=3)
             assert bm25_lists == [[0]], f"BM25 후보에 점수 0 인 청크가 들었다: {bm25_lists}"
+            with mock.patch(f"{__name__}._reranker", type("R", (), {"predict": lambda self, pairs, **kw: np.arange(len(pairs)) / 10})()):   # 뒤의 후보일수록 높은 점수
+                assert [round(s, 1) for _, s in DocAgent(p).rank("감염병")] == [0.3, 0.2, 0.1, 0.0], "점수가 높은 것부터"
+                assert len(DocAgent(p).search("제1조의 감염병", min_score=0.15)) == 2 and not DocAgent(p).search("제9조의 감염병", min_score=0.15), "이 법에 없는 조문을 물었으면 점수가 높아도 답하지 않는다"
+            # min_score 를 주면 번호로만 물은 조문은 모델을 부르지 않고 고른다. 다른 말이 섞였으면 점수(여기서는 모두 0)로 정한다
+            with mock.patch(f"{__name__}._reranker", FakeRerank()):
+                agent = DocAgent(p)
+                with mock.patch.object(agent, "rank", lambda *a_: 1 / 0):
+                    for q in ("제1조의 내용은", "제1조 내용 알려줘 🙏"):
+                        assert [(h["chunk_id"], h["via"]) for h in agent.search(q, k=2, min_score=0.15)] == [(f"c{i}", "exact") for i in range(4)], q
+                for q in ("감염병", "제1조의 감염병", "제1조가 아닌 것", "제1조에 적히지 않은 것"):   # 형태소 분석기가 자른 말로 정한다
+                    assert not agent.search(q, min_score=0.15), q
+                assert len(agent.search("제9조의 내용은", k=2)) == 2
+                assert agent.look("제9조의 내용은").why and not agent.look("제1조의 내용은").why and not agent.look("제1조에 따른 내용").exact
 
             # 기준 청크 파일의 옛 캐시 law_emb.npy(해시 없음): 새 벡터와 거의 같은 행은 옛 바이트 그대로 쓰고 새 캐시에 옮긴다
             legacy = Path(d) / "law_emb.npy"
@@ -388,5 +408,7 @@ if __name__ == "__main__":
         for h in hits:
             print(f"  [{h['score']:.2f}] {h['article_no']}({h['article_title']}) {h['text'][:55]}")
     assert agent.search("감염병 정의", k=3), "검색 결과가 있어야"
+    top = agent.search("감염병예방법 제23조는 무엇을 규정하나", min_score=0.15)[0]   # 이 물음에서 제23조의 재순위 점수는 0.0002 다
+    assert (top["article_no"], top["via"]) == ("제23조", "exact"), top
     # 도메인 밖 질의는 rerank 점수가 낮아 근거 게이트에서 걸러진다
     print("\ndocs.py self-check OK")

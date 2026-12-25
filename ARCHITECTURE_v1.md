@@ -13,11 +13,12 @@ Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Resu
 >   Data collection and the first model download need the network, and the demo server calls its LLM endpoint. There is no Query Analyzer stage, no
 >   decomposition of COMPOSITE queries beyond one document clause and one statistics clause (the document leg runs on
 >   the first, then the SQL leg on the second; nothing integrates or cross-checks the two), no tool retries
->   or fallback paths, and no verify stage beyond per-leg failure checks and an empty-evidence gate. `CLARIFY` and its
+>   or fallback paths, and no verify stage beyond per-leg failure checks, a check that the article asked about is in the Act, and a gate that wants evidence from every planned leg. `CLARIFY` and its
 >   reason codes are never emitted.
 > - **§4, §9** — The step, token and per-tool budget limits are defined but never given the executed steps; only the
 >   180-second deadline, checked before each leg, can trigger `BUDGET_EXCEEDED`. τ is a fixed 0.5, not calibrated; with the rule router it never binds (every non-ABSTAIN route scores at
->   least 0.6), so `LOW_ROUTER_CONFIDENCE` fires only when no keyword matches.
+>   least 0.6, or 0.55 when a question is sent to DOCUMENT by its article number), so `LOW_ROUTER_CONFIDENCE`
+>   fires only when no keyword matches and the question was not sent there.
 >   `SOURCE_CONFLICT` has no emitter.
 > - **§5** — The Composite Agent and the Verifier are not built: nothing checks whether an answer is supported by its
 >   evidence, and the demo LLM's "supported?" answer only lowers confidence to 0.1. The Document Agent searches article
@@ -46,7 +47,7 @@ Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Resu
 >   directory except `eval/go_no_go/runs_v1/` carries `backbone: "gpt-oss-20b"` although no LLM ran, and no trace
 >   records a snapshot date (see `eval/runs/README.md`).
 > - **§14–§15** — `policy.py`, `verify.py`, `mcp_server.py`, `configs/`, `deploy/` and `tests/` do not exist; the
->   code has `router.py`, `llm.py` and `tools/{sql,docs,graph}.py` instead of the `router/` package and
+>   code has `router.py`, `llm.py` and `tools/{sql,docs,graph,statute}.py` instead of the `router/` package and
 >   `tools/{schema,verify}.py`, and `data/` holds `raw/ structured/ documents/ law/ graph/ runs/` and `disease_hub.csv`.
 > - The examples built on `claim_stats`, `InsuranceProduct` or insurance terms are hypothetical and come from the
 >   insurance draft; the shipped data is infectious-disease statistics and statutes.
@@ -208,7 +209,8 @@ shipped:  statute JSON (법제처 API, the Act only) → article-level chunks (a
           one chunk per 항 with its 호, a 항 still too long split per 호; 213 chunks) → index
                                             ├── BM25 (kiwi morphological tokenizer)
                                             └── Dense (BGE-m3-ko, in-memory NumPy)
-          query → BM25, then dense → RRF fusion → cross-encoder rerank (top-30 → top-5; the orchestrator keeps 3)
+          query → BM25, then dense → RRF fusion → cross-encoder rerank (top-30 → top-5; the orchestrator keeps 3,
+          or more when articles are asked for by number: docs/IMPLEMENTATION.md §3.1)
           → whole-chunk evidence
 planned:  parse(HWP/PDF/HTML) → normalize → chunk → index; both paths in parallel; rerank top-50 → top-5
 ```
@@ -269,7 +271,7 @@ In the plan, each tool fixes its input/output JSON schema, and **the schema is t
 
 **Graph backend history (correction)** — The initial design used Kùzu and stated that "since it is openCypher, Kùzu↔Neo4j query strings are shared, and the swap cost is 2 connection functions", but **neither claim was true**. (1) Kùzu's upstream was archived in 2025-10, so we moved to the successor fork **Ladybug 0.18**. (2) Even with shared openCypher, queries do not port as-is: schema DDL is mandatory, shortest-path syntax differs, and walk/trail semantics differ. We therefore **fix the backend to Ladybug alone** and mark Neo4j as "unverified; switching would require rewriting the Graph Agent". This correction is itself an instance of technical risk identification.
 
-**Consequence** — After `pip install -r requirements.txt`: collect the data over the network with `scripts/fetch_kdca_edw.py` (it reads the committed `data/raw/code_grade.json`) and `scripts/fetch_law.py` (with a `LAW_OC` key), build the stores with `scripts/build_sqlite.py`, `scripts/build_document_chunks.py` and `scripts/build_graph.py` (`data/disease_hub.csv` is committed; rebuilding it with `scripts/build_disease_hub.py` needs `data/law/law_grade_diseases.json`, which no script in this repository produces; `scripts/build_graph.py` builds into a temporary file next to `data/graph/idc.kuzu` and replaces the old graph only when the build has finished), and run `HF_HUB_OFFLINE=0 python src/rca/tools/docs.py` once so that the embedding and reranker models download (`src/rca/tools/docs.py` defaults to offline mode). Retrieval and the evaluation then run locally; the demo server also calls its LLM endpoint (`RCA_LLM_BASE`), which may be remote. Since Ladybug serves only one-hop template lookups and the list of disease names (which the SQL parser also uses), the absence of the Neo4j ecosystem (APOC/GDS) has no impact.
+**Consequence** — After `pip install -r requirements.txt`: collect the data over the network with `scripts/fetch_kdca_edw.py` (it reads the committed `data/raw/code_grade.json`) and `scripts/fetch_law.py` (with a `LAW_OC` key), build the stores with `scripts/build_sqlite.py`, `scripts/build_document_chunks.py` and `scripts/build_graph.py` (`data/disease_hub.csv` is committed; rebuilding it with `scripts/build_disease_hub.py` needs `data/law/law_grade_diseases.json`, which no script in this repository produces; `scripts/build_graph.py` builds into a temporary file next to `data/graph/idc.kuzu` and replaces the old graph only when the build has finished), and run `HF_HUB_OFFLINE=0 PYTHONPATH=src python -m rca.tools.docs` once so that the embedding and reranker models download (`src/rca/tools/docs.py` defaults to offline mode). Retrieval and the evaluation then run locally; the demo server also calls its LLM endpoint (`RCA_LLM_BASE`), which may be remote. Since Ladybug serves only one-hop template lookups and the list of disease names (which the SQL parser also uses), the absence of the Neo4j ecosystem (APOC/GDS) has no impact.
 
 ---
 

@@ -179,7 +179,7 @@ async function go(){
    ${d.degraded?`<span class="tag abstain">LLM 없음: 근거만 나열</span>`:''}
    ${d.abstain_reason?`<span class="tag abstain">${d.abstain_reason}</span>`:''}
    <div class=answer style="margin-top:.6rem">${(d.answer||'근거가 부족하여 답변하지 않습니다.').replace(/</g,'&lt;')}</div>
-   <div class=meta>근거: ${(d.evidence||[]).map(e=>e.type+':'+e.source).join(', ')||'—'} · ${d.elapsed_ms}ms</div>
+   <div class=meta>근거: ${[...new Set((d.evidence||[]).map(e=>e.type+':'+e.source))].join(', ')||'—'} · ${d.elapsed_ms}ms</div>
    <div class=disc>${d.disclaimer}</div>
   </div>`;
  }catch(e){out.innerHTML='<p>오류: '+e+'</p>'}

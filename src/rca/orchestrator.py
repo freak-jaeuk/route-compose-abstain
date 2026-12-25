@@ -27,6 +27,7 @@ from .state import Budget, RunState
 from .tools import docs as docs_tool
 from .tools import graph as graph_tool
 from .tools import sql as sql_tool
+from .tools.statute import Look
 from .trace import Tracer
 
 # 예외/상황 → 거절 사유 코드
@@ -347,6 +348,23 @@ def safe_terms(agents) -> tuple:
     return getattr(getattr(agents, "graph", None), "safe_terms", ())
 
 
+def _look(question: str, agents) -> Look:
+    """질문에 적힌 조문 번호를 저장소의 조문 목록과 맞댄 것(docs.DocAgent.look). 문서 도구가 없는 시험용 agents 면 빈 것."""
+    look = getattr(getattr(agents, "docs", None), "look", None)
+    return look(question) if look else Look()
+
+
+def route(question: str, agents, use_llm: bool) -> dict:
+    """router.route 와 같다. 다만 이 법의 조문을 번호로 물은 질문 둘은 문서로 보낸다. ① 조문의 내용만 물은 것('제23조는 무엇을 규정하나'):
+    라우터가 무엇이라 했든, 얼마나 믿든. 규칙 라우터는 조문 제목의 글자에 끌리기도 한다('제3조(다른 법률과의 관계)'의 '관계'). ② 규칙 라우터가 아는 낱말이
+    없어 거절하려던 것('제82조에서 회사도 벌금을 내나요'): 답이 될지는 뒤의 근거 하한이 정한다. 다른 것도 함께 물었으면(Look.mixed) 그대로 둔다.
+    바꾸었으면 라우터가 낸 경로와 신뢰도를 said 에 남긴다."""
+    r, look = router.route(question, use_llm=use_llm), _look(question, agents)
+    if look.exact and (r["route"] != "DOCUMENT" or r["conf"] < 0.55) or (r["route"], r["via"]) == ("ABSTAIN", "rules") and look.lead and not look.mixed:
+        r = r | {"route": "DOCUMENT", "conf": 0.55, "said": [r["route"], r["conf"]]}
+    return r
+
+
 def _rows_text(spec: sql_tool.QuerySpec, rows: list[dict]) -> str:
     """SQL 근거 문장: 무엇을 셌는지와 행마다 '연도 또는 시도: 건수'(이 단계의 행은 no_figure 가 늘 0 이라 뺀다).
     기간이 부분 집계인 해에 닿으면 그렇다고 적는다."""
@@ -399,13 +417,19 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
         with tr.step("retrieve_documents", {"query": query, "k": 5},
                      kind="tool", route_pred=st.route_pred) as rec:
             hits = agents.docs.search(query, k=5, min_score=_RERANK_MIN)
-            rec["output"] = {"hits": len(hits)}
+            # 고른 청크마다 재순위 점수와, 번호로 찾았는지(exact) 점수로 찾았는지(search)
+            rec["output"] = {"hits": len(hits), "chunks": [[h["source_id"], h.get("score"), h.get("via")] for h in hits]}
+            if why := _look(query, agents).why:
+                rec["output"]["why"] = why      # 이 저장소로 답할 수 없는 조문을 물어서 찾지 않았다
         if not hits:
             return "INSUFFICIENT_EVIDENCE"
-        for h in hits[:3]:
+        # 번호로 댄 조문의 조각은 다 쓰고(내용을 번호로만 물었으면 그 조문 전부), 점수로 찾은 것은 위의 셋을 쓴다. 번호로 댄 조문이 답이 든 조각을 밀어내지 않는다
+        top = sorted(hits, key=lambda h: (-(h.get("score") or 0.0), h.get("via") == "exact"))[:3]
+        used = [h for h in hits if h.get("via") == "exact" or h in top]
+        for h in used:
             st.evidence.append({"source_type": "document", "source_id": h["source_id"],
                                 "text": h["text"], "article_no": h["article_no"]})
-        st.cited += [h["source_id"] for h in hits[:3]]
+        st.cited += [h["source_id"] for h in used]
         return None
 
     if leg == "GRAPH":
@@ -449,7 +473,9 @@ def _generate(st: RunState, tr: Tracer, note: str = "") -> tuple[str, float]:
     ]
     try:
         with tr.step("generate_answer", {"evidence_n": len(st.evidence)}, kind="llm") as rec:
-            res = llm.chat_json(msgs, max_tokens=2000)   # 조문을 통째로 넣은 뒤로 800 이면 추론만 하다 끊기는 일이 있었다(116번 가운데 8번)
+            # 조문을 통째로 넣은 뒤로 800 이면 추론만 하다 끊기는 일이 있었다(116번 가운데 8번). 여러 조각으로 나뉜 조문을 다 준 답은
+            # 그 글을 옮겨 적느라 2000 으로도 끊긴다(45번 가운데 8번, 4000 이면 90번 가운데 9번이고 조문을 둘 이상 물었거나 가장 긴 제2조다)
+            res = llm.chat_json(msgs, max_tokens=4000 if sum(e["source_type"] == "document" for e in st.evidence) > 3 else 2000)
             rec["tokens_in"], rec["tokens_out"] = res["tokens_in"], res["tokens_out"]
             rec["model"] = res.get("model")
             j = res["json"]
@@ -510,12 +536,12 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
 
     # 1) 라우팅
     with tr.step("route", {"q": question}, kind="llm") as rec:
-        r = router.route(question, use_llm=use_llm)
+        r = route(question, agents, use_llm)
         # kind 는 무엇이 실제로 돌았는지여야 한다. 라우터는 LLM 이 없거나 실패하면 규칙으로
         # 폴백하는데, kind 를 진입 시점에 'llm' 으로 굳혀두면 같은 줄 안에서 via='rules',
         # tokens 0/0 과 모순되는 로그가 남는다 — 실제로 남았다.
         rec["kind"] = "llm" if r["via"] == "llm" else r["via"]
-        rec["output"] = {"route": r["route"], "conf": r["conf"], "via": r["via"]}
+        rec["output"] = {k: r[k] for k in ("route", "conf", "via", "said") if k in r}
         rec["tokens_in"], rec["tokens_out"] = r["tokens_in"], r["tokens_out"]
         if r["via"] == "llm":   # 실제로 돈 모델(응답이 밝힌 이름). 규칙 라우터 줄에는 넣지 않는다
             rec["model"] = r.get("model")
@@ -549,8 +575,8 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
         if reason and reason in on:
             return finish(verdict="ABSTAIN", abstain_reason=reason, answer_confidence=0.1)
 
-    # 4) 근거 게이트 + 답변
-    if not st.evidence and "INSUFFICIENT_EVIDENCE" in on:
+    # 4) 근거 게이트 + 답변. 계획한 경로마다 근거가 있어야 한다: 꺼진 장치의 사유로 한 경로가 빠졌을 때 나머지만으로 답하지 않는다
+    if not {leg.lower() for leg in st.plan} <= {e["source_type"] for e in st.evidence} and "INSUFFICIENT_EVIDENCE" in on:
         return finish(verdict="ABSTAIN", abstain_reason="INSUFFICIENT_EVIDENCE",
                       answer_confidence=0.1)
     if not generate:
@@ -781,6 +807,36 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
         with tr.query("q"):
             assert _leg(st, tr, _Agents(), "DOCUMENT") == "INSUFFICIENT_EVIDENCE"
     assert seen == ["신고 기준을 알려줘"], seen
+
+    # 조문의 내용을 번호로만 물은 질문은 라우터가 무엇이라 했든 문서로 보낸다. 다른 말이 섞인 질문은 규칙 라우터가 거절하려던 것만 보내고, 다른 것도 함께 물었으면 그대로 둔다
+    law = type("D", (), {"look": lambda self, q: Look(exact=q == "제23조는?", lead=((3,),) if "제23조" in q else (), mixed="의료법" in q)})()
+    for q, said, via, want in (("제23조는?", "ABSTAIN", "rules", "DOCUMENT"), ("제23조는?", "ABSTAIN", "llm", "DOCUMENT"), ("제23조는?", "DOCUMENT", "llm", "DOCUMENT"), ("제23조는?", "GRAPH", "rules", "DOCUMENT"),
+                               ("제23조에서 누가 내나?", "ABSTAIN", "rules", "DOCUMENT"), ("제23조에서 누가 내나?", "ABSTAIN", "llm", "ABSTAIN"), ("제23조에서 누가 내나?", "GRAPH", "rules", "GRAPH"), ("제23조와 의료법 제3조?", "ABSTAIN", "rules", "ABSTAIN"), ("누가 내나?", "ABSTAIN", "rules", "ABSTAIN")):
+        with mock.patch.object(router, "route", lambda q, use_llm=True: {"route": said, "conf": 0.25, "via": via, "tokens_in": 0, "tokens_out": 0}):
+            r = route(q, type("A", (), {"docs": law})(), True)
+            assert (r["route"], r["conf"], r.get("said")) == ((want, 0.55, [said, 0.25]) if want == "DOCUMENT" else (want, 0.25, None)), (q, said, via, r)
+    assert route("제23조는?", None, False)["route"] == "ABSTAIN"   # 문서 도구가 없는 시험용 agents
+
+    # 두 부분 질문에서 통계 쪽이 저장소 밖(결핵)이면 조문만으로 답하지 않는다. 이 저장소로 답할 수 없는 조문을 물었으면 그 까닭이 trace 에 남는다.
+    # 근거로 쓰는 것: 번호로 댄 조문의 조각은 다, 점수로 찾은 것은 위의 셋
+    class _Docs:
+        look = lambda self, q: Look("이 법에 없는 조문: 제112조") if "제112조" in q else Look()
+        def search(self, query, **kw):
+            assert kw == {"k": 5, "min_score": _RERANK_MIN}, kw   # 하한을 주지 않으면 없는 조문도 답이 된다
+            return [] if "제112조" in query else [{"source_id": f"idc:2#{i}", "text": "t", "article_no": "제2조", "score": s, "via": via} for i, (s, via) in enumerate(ROWS)]
+    five = [(0.9 - i / 10, "search") for i in range(5)]
+    _Agents.docs, only_e = _Docs(), ALL_TRIGGERS - {"OUT_OF_SCHEMA", "PRIVACY_RESTRICTED", "LOW_ROUTER_CONFIDENCE", "GRAPH_PATH_NOT_FOUND"}
+    for q, on, ROWS, want, used in (("결핵의 신고 기준을 설명하고 2023년 발생 건수도 알려줘", ALL_TRIGGERS, five, ("ABSTAIN", "OUT_OF_SCHEMA"), 3), ("결핵의 신고 기준을 설명하고 2023년 발생 건수도 알려줘", only_e, five, ("ABSTAIN", "INSUFFICIENT_EVIDENCE"), 3),
+                                    ("결핵의 신고 기준을 설명하고 2023년 발생 건수도 알려줘", frozenset(), five, ("ANSWER", None), 3), ("제112조의 절차를 설명해줘", ALL_TRIGGERS, five, ("ABSTAIN", "INSUFFICIENT_EVIDENCE"), 0),
+                                    ("신고 절차를 설명해줘", ALL_TRIGGERS, five, ("ANSWER", None), 3), ("신고 절차를 설명해줘", ALL_TRIGGERS, five[:2], ("ANSWER", None), 2), ("제2조를 설명해줘", ALL_TRIGGERS, [(None, "exact")] * 5, ("ANSWER", None), 5),
+                                    ("제2조의 신고 절차를 설명해줘", ALL_TRIGGERS, [(0.001, "exact"), (None, "exact")] + five[:4], ("ANSWER", None), 5), ("제2조의 신고 절차를 설명해줘", ALL_TRIGGERS, [(five[2][0], "exact")] + five[:4], ("ANSWER", None), 4), ("제2조의 신고 절차를 설명해줘", ALL_TRIGGERS, [(0.95, "exact")] + five[:4], ("ANSWER", None), 3)):
+        with tempfile.TemporaryDirectory() as d:
+            tr = Tracer(Path(d) / "t.jsonl")
+            with tr.query("q"):
+                st = run_query(q, "q", tr, _Agents(), abstain_on=on, use_llm=False, generate=False)
+            assert (st.verdict, st.abstain_reason, len(st.cited)) == (*want, used) and st.cited == [e["source_id"] for e in st.evidence if e["source_type"] == "document"] == [f"idc:2#{i}" for i in range(used)], (q, sorted(on), st)
+            found = [json.loads(x) for x in tr.path.read_text(encoding="utf-8").split("\n") if '"retrieve_documents"' in x][0]["output"]
+            assert found == ({"hits": 0, "chunks": [], "why": "이 법에 없는 조문: 제112조"} if "제112조" in q else {"hits": len(ROWS), "chunks": [[f"idc:2#{i}", s, via] for i, (s, via) in enumerate(ROWS)]}), found
     with mock.patch.object(sql_tool, "DB", Path(tempfile.gettempdir()) / "rca_no_such_dir" / "kdca.db"):
         try:   # SQL 저장소가 없으면 모델을 올리기 전에 멈춘다(질의마다 SQL_EXECUTION_FAILURE 로 거절하지 않게)
             Agents(); assert False, "SQL 저장소가 없는데 시작했다"
@@ -824,4 +880,14 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
             steps = [json.loads(x) for x in tr.path.read_text(encoding="utf-8").split("\n") if x]   # LLM 줄이 남는다
             assert any(x["tool"] == "generate_answer" and x.get("kind") == "llm" for x in steps), (reply, steps)
     assert {x.split("\n")[0] for x in asked} == {"질문: 제60조의2 2항, 제18조 3항, 제42조의2 3항, 제2조의 뜻"}, asked[0]
+    for n, want in ((3, 2000), (4, 4000)):   # 문서 근거가 셋을 넘으면(조문 전체) 답이 길 수 있다
+        limits: list = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(llm, "ping", lambda timeout=5: True), \
+                mock.patch.object(llm, "chat_json", lambda m, **kw: limits.append(kw["max_tokens"]) or {"json": replies[0][0], "tokens_in": 1, "tokens_out": 1}):
+            st = RunState(run_id="t", qid="q", question="q", system="proposed")
+            st.evidence.extend({"source_type": t, "source_id": "s", "text": "t"} for t in ["sql"] + ["document"] * n)
+            tr = Tracer(Path(d) / "t.jsonl")
+            with tr.query("q"):
+                _generate(st, tr)
+        assert limits == [want], (n, limits)
     print(f"orchestrator.py self-check OK — 파서 탐침 {len(C)}개, 복합 질문 11개, SQL 근거 7개, 답변 형식 {len(replies)}개")
