@@ -58,7 +58,7 @@ def route(s: S, config) -> dict:
         rec["tokens_in"], rec["tokens_out"] = r["tokens_in"], r["tokens_out"]
         if r["via"] == "llm":
             rec["model"] = r.get("model")
-    st.route_pred, st.route_conf = r["route"], r["conf"]
+    st.route_pred, st.route_conf, st.abstain_detail = r["route"], r["conf"], r["why"]
     if st.route_pred == "ABSTAIN":
         if "LOW_ROUTER_CONFIDENCE" in c["on"]:
             return {"st": st, "stop": ("LOW_ROUTER_CONFIDENCE", r["conf"])}
@@ -199,6 +199,8 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
             if results[leg_] is None:
                 st.evidence.append({"source_type": leg_.lower(), "source_id": f"{leg_}#1", "text": "t"})
                 st.cited.append(f"{leg_}#1")
+            else:
+                st.abstain_detail = f"{leg_}: {results[leg_]}"
             return results[leg_]
 
         def fake_exhausted(self, steps, elapsed_ms, next_tool=None):
@@ -280,10 +282,10 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
                         assert {e["source_type"] for e in st["evidence"]} == {x.lower() for x in st["plan"]}, f"② 한 경로만으로 답했다: {script}, on={sorted(on)}"
                     assert on or said, f"③ 장치를 모두 껐는데 거절했다: {script}"
         # 번호로 물은 질문을 문서로 보내는 것(orchestrator.route)도 두 판이 같다
-        for look, script, want in ((Look(exact=True), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)), (Look(exact=True), ("DOCUMENT", 0.4, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)),
+        for look, script, want in ((Look("이 법에 없는 조문: 제112조"), ("ABSTAIN", 0.25, False, {}, None), ("ABSTAIN", "ABSTAIN", "LOW_ROUTER_CONFIDENCE")), (Look(exact=True), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)), (Look(exact=True), ("DOCUMENT", 0.4, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)),
                                    (Look(lead=((0,),)), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("DOCUMENT", "ANSWER", None)), (Look(lead=((0,),), mixed=True), ("ABSTAIN", 0.25, False, {"DOCUMENT": None}, None), ("ABSTAIN", "ABSTAIN", "LOW_ROUTER_CONFIDENCE"))):
             law = SimpleNamespace(docs=SimpleNamespace(look=lambda q: look))
             a, b = (run(fn, script, O.ALL_TRIGGERS, False, d, law) for fn in ENGINES.values())
-            assert a == b and (a[0]["route_pred"], a[0]["verdict"], a[0]["abstain_reason"]) == want, (look, a, b)
+            assert a == b and (a[0]["route_pred"], a[0]["verdict"], a[0]["abstain_reason"]) == want and a[0]["abstain_detail"] == look.why, (look, a, b)
     assert "privacy_gate" in APP.get_graph().draw_mermaid()
     print(f"workflow.py self-check OK — 각본 {len(SCRIPTS)}개 × 거절 조합 {len(ON_SETS)} × 생성 2 = {n}회 같음")

@@ -90,6 +90,7 @@ class RunState(BaseModel):
     budget: Budget = Field(default_factory=Budget)
     verdict: Verdict | None = None
     abstain_reason: AbstainReason | None = None
+    abstain_detail: str | None = None   # 거절한 까닭 한 줄('시도 아래 지역(서귀포)'). 화면에 보일 뿐 판정에는 쓰지 않는다
     clarify_reason: ClarifyReason | None = None
     answer: str | None = None
     # risk-coverage 곡선(AURCC)은 연속 점수가 있어야 그린다. verdict만으로는 점 하나뿐.

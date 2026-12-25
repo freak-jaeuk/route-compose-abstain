@@ -358,11 +358,11 @@ def route(question: str, agents, use_llm: bool) -> dict:
     """router.route 와 같다. 다만 이 법의 조문을 번호로 물은 질문 둘은 문서로 보낸다. ① 조문의 내용만 물은 것('제23조는 무엇을 규정하나'):
     라우터가 무엇이라 했든, 얼마나 믿든. 규칙 라우터는 조문 제목의 글자에 끌리기도 한다('제3조(다른 법률과의 관계)'의 '관계'). ② 규칙 라우터가 아는 낱말이
     없어 거절하려던 것('제82조에서 회사도 벌금을 내나요'): 답이 될지는 뒤의 근거 하한이 정한다. 다른 것도 함께 물었으면(Look.mixed) 그대로 둔다.
-    바꾸었으면 라우터가 낸 경로와 신뢰도를 said 에 남긴다."""
+    바꾸었으면 라우터가 낸 경로와 신뢰도를 said 에 남긴다. why 는 이 저장소로 답할 수 없는 조문을 물었을 때 그 까닭이다(거절하면 화면에 보인다)."""
     r, look = router.route(question, use_llm=use_llm), _look(question, agents)
     if look.exact and (r["route"] != "DOCUMENT" or r["conf"] < 0.55) or (r["route"], r["via"]) == ("ABSTAIN", "rules") and look.lead and not look.mixed:
         r = r | {"route": "DOCUMENT", "conf": 0.55, "said": [r["route"], r["conf"]]}
-    return r
+    return r | {"why": look.why}
 
 
 def _rows_text(spec: sql_tool.QuerySpec, rows: list[dict]) -> str:
@@ -390,6 +390,7 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
             with tr.step("parse_question", {"q": parts[1] if parts else st.question}, kind="rules",
                          route_pred=st.route_pred) as rec:
                 rec["ok"], rec["error"] = False, f"OUT_OF_SCHEMA: {parsed.unresolved}"
+            st.abstain_detail = parsed.unresolved
             return "OUT_OF_SCHEMA"
         try:
             spec = parsed.spec
@@ -402,12 +403,15 @@ def _leg(st: RunState, tr: Tracer, agents: Agents, leg: str) -> str | None:
             # 수치 없음 표식(-1)이 든 칸이 하나라도 있으면 답하지 않는다: 그 칸을 빼고 더한 값은 물은 범위의 합이 아니다.
             # 실제 0건은 '발생 없음'이라는 답이다(값이 없는 것만 근거 부족이다)
             if not rows or any(r.get("no_figure") for r in rows) or all(r.get("cases") is None for r in rows):
+                st.abstain_detail = "물은 범위에 원자료가 수치를 싣지 않은 칸이 있다" if any(r.get("no_figure") for r in rows) else "물은 범위의 통계가 없다"
                 return "INSUFFICIENT_EVIDENCE"
             st.evidence.append({"source_type": "sql", "source_id": out["source_id"],
                                 "text": _rows_text(spec, rows), "sql": out["sql"]})
             st.cited.append(out["source_id"])
             return None
         except sql_tool.SqlError as e:
+            if e.reason == "OUT_OF_SCHEMA":   # 다른 사유의 글에는 파일 경로가 들 수 있다
+                st.abstain_detail = str(e).partition(": ")[2] or None
             return EXC_REASON.get(e.reason, "INSUFFICIENT_EVIDENCE")
 
     if leg == "DOCUMENT":
@@ -545,7 +549,7 @@ def run_query(question: str, qid: str, tr: Tracer, agents: Agents,
         rec["tokens_in"], rec["tokens_out"] = r["tokens_in"], r["tokens_out"]
         if r["via"] == "llm":   # 실제로 돈 모델(응답이 밝힌 이름). 규칙 라우터 줄에는 넣지 않는다
             rec["model"] = r.get("model")
-    st.route_pred, st.route_conf = r["route"], r["conf"]
+    st.route_pred, st.route_conf, st.abstain_detail = r["route"], r["conf"], r["why"]
 
     if st.route_pred == "ABSTAIN":
         # 라우터가 어느 경로도 못 고른 것은 '검색해봤으나 근거가 없음'이 아니다.
@@ -783,7 +787,13 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
             with tr.query("q"):
                 got = _leg(st, tr, _Agents(), "SQL")
             assert got == want, (rows, got)
+            assert st.abstain_detail.endswith("칸이 있다" if any(r["no_figure"] for r in rows) else "통계가 없다") if want else st.abstain_detail is None, (rows, st.abstain_detail)
             assert want or st.evidence[0]["text"] == f"수두, 2023~2023년, 전국 — 합계: {rows[0]['cases']}", st.evidence
+    for reason, want in (("OUT_OF_SCHEMA", "연도 2010 범위 밖"), ("SQL_EXECUTION_FAILURE", None)):   # 실행 실패의 글은 까닭으로 내보내지 않는다(파일 경로가 들 수 있다)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(sql_tool, "answer", side_effect=sql_tool.SqlError(reason, "연도 2010 범위 밖")):
+            st, tr = RunState(run_id="t", qid="q", question="2023년 수두 발생 건수", system="proposed"), Tracer(Path(d) / "t.jsonl")
+            with tr.query("q"):
+                assert (_leg(st, tr, _Agents(), "SQL"), st.abstain_detail) == (reason, want), st.abstain_detail
     # 해석기가 거절하면 도구 줄 대신 parse_question 줄에 그 이유가 남는다(SQL 도구는 부르지 않는다)
     with tempfile.TemporaryDirectory() as d, mock.patch.object(sql_tool, "answer", lambda *a, **kw: 1 / 0):
         st = RunState(run_id="t", qid="q", question="2023년 해운대구 수두 발생 건수", system="proposed")
@@ -835,8 +845,14 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.orchestrator — 저
             with tr.query("q"):
                 st = run_query(q, "q", tr, _Agents(), abstain_on=on, use_llm=False, generate=False)
             assert (st.verdict, st.abstain_reason, len(st.cited)) == (*want, used) and st.cited == [e["source_id"] for e in st.evidence if e["source_type"] == "document"] == [f"idc:2#{i}" for i in range(used)], (q, sorted(on), st)
+            assert st.abstain_detail == ("병 이름을 찾지 못했다" if "결핵" in q else "이 법에 없는 조문: 제112조" if "제112조" in q else None), (q, st.abstain_detail)
             found = [json.loads(x) for x in tr.path.read_text(encoding="utf-8").split("\n") if '"retrieve_documents"' in x][0]["output"]
             assert found == ({"hits": 0, "chunks": [], "why": "이 법에 없는 조문: 제112조"} if "제112조" in q else {"hits": len(ROWS), "chunks": [[f"idc:2#{i}", s, via] for i, (s, via) in enumerate(ROWS)]}), found
+    with tempfile.TemporaryDirectory() as d:   # 아는 낱말이 없어 라우터가 거절해도 없는 조문이면 그 까닭을 낸다
+        tr = Tracer(Path(d) / "t.jsonl")
+        with tr.query("q"):
+            st = run_query("제112조는 무엇을 규정하나", "q", tr, _Agents(), use_llm=False, generate=False)
+        assert (st.abstain_reason, st.abstain_detail) == ("LOW_ROUTER_CONFIDENCE", "이 법에 없는 조문: 제112조"), st
     with mock.patch.object(sql_tool, "DB", Path(tempfile.gettempdir()) / "rca_no_such_dir" / "kdca.db"):
         try:   # SQL 저장소가 없으면 모델을 올리기 전에 멈춘다(질의마다 SQL_EXECUTION_FAILURE 로 거절하지 않게)
             Agents(); assert False, "SQL 저장소가 없는데 시작했다"

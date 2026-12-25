@@ -25,11 +25,14 @@ RCA_ALLOWED_HOSTS(쉼표로 구분, 기본 localhost,127.0.0.1)에 있어야 한
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from typing import get_args
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -41,10 +44,25 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .llm import LLMError
 from .orchestrator import Agents, get_engine
+from .state import AbstainReason
+from .tools.sql import YEAR_MAX, YEAR_MIN
 from .trace import Tracer
 
 RUNS = None
 _state: dict = {}
+
+# 거절 사유마다 읽는 이에게 보일 말: 왜 답하지 않았고 무엇을 하면 되는지
+MESSAGES = {
+    "PRIVACY_RESTRICTED": "특정 개인의 감염 여부나 신상을 묻는 질문에는 답하지 않습니다. 이 서비스에는 개인 기록이 없습니다. 본인의 검사 결과나 진료 기록은 검사나 진료를 받은 의료기관 또는 관할 보건소에 문의해 주세요.",
+    "OUT_OF_SCHEMA": f"이 서비스의 통계에 없는 조건이 들어 있어 답하지 않습니다. 통계는 감염병마다 {YEAR_MIN}~{YEAR_MAX}년의 시도별 발생 건수만 있습니다. 성별·나이·월·시군구로 나눈 자료는 없고, 결핵·코로나19·에이즈처럼 들어 있지 않은 병도 있습니다.",
+    "INSUFFICIENT_EVIDENCE": "저장된 자료(감염병예방법 조문, 감염병 발생 통계)에서 답이 되는 근거를 찾지 못해 답하지 않습니다. 조문 번호나 감염병 이름을 넣어 다시 물어보세요.",
+    "LOW_ROUTER_CONFIDENCE": "무엇을 찾아야 할지 정하지 못해 답하지 않습니다. 발생 건수(통계), 법 조문의 내용, 조문 사이의 위임 관계 가운데 무엇이 궁금한지 적어 다시 물어보세요.",
+    "GRAPH_PATH_NOT_FOUND": "물어보신 조문이나 감염병의 관계(급수, 시행령 위임)를 저장된 자료에서 찾지 못해 답하지 않습니다. 조문 번호나 감염병 이름을 확인해 다시 물어보세요.",
+    "SQL_EXECUTION_FAILURE": "통계를 읽다가 문제가 생겨 답하지 않습니다. 잠시 뒤 다시 시도해 주세요.",
+    "SOURCE_CONFLICT": "저장된 자료끼리 서로 맞지 않아 답하지 않습니다.",
+    "BUDGET_EXCEEDED": "정해진 시간이나 조회 횟수 안에 답을 마치지 못했습니다. 질문을 나누어 다시 물어보세요.",
+}
+assert set(MESSAGES) == set(get_args(AbstainReason)), "거절 사유마다 안내 문구가 하나씩 있어야 한다"
 
 
 @asynccontextmanager
@@ -52,6 +70,9 @@ async def lifespan(app: FastAPI):
     _state["run"] = get_engine(ENGINE)   # 실행판(RCA_ENGINE: graph 기본, loop 기준판)
     _state["agents"] = Agents()          # 모델·DB 1회 로드
     _state["n"] = 0
+    TRACE.parent.mkdir(parents=True, exist_ok=True)   # 기록에는 질문의 글이 남는다: 서버를 띄운 사람만 읽고 쓴다
+    TRACE.touch(0o600)
+    TRACE.chmod(0o600)
     yield
     _state.clear()
 
@@ -110,16 +131,27 @@ def query(q: Q) -> dict:
     tr = Tracer(TRACE, run_id="api", system="proposed", backbone=None)   # 모델은 LLM 이 돈 줄에 적힌다
     t0 = time.perf_counter()
     with tr.query(qid) as summ:
-        st = _state["run"](q.question, qid, tr, _state["agents"], use_llm=q.use_llm)
+        summ["at"] = datetime.now().astimezone().isoformat(timespec="seconds")   # 평가 기록에는 넣지 않는다: 다시 돌린 기록과 그대로 비교한다
+        try:
+            st = _state["run"](q.question, qid, tr, _state["agents"], use_llm=q.use_llm)
+        except LLMError:
+            raise
+        except Exception as e:   # 모르는 사유 코드든 도구의 버그든 답하지 않고, 기록에서 찾을 번호를 준다
+            summ["error"] = type(e).__name__
+            logging.getLogger("uvicorn.error").exception("%s 를 처리하다 멈췄다", qid)
+            return JSONResponse(status_code=500, content={"detail": f"처리하다 문제가 생겨 답하지 않습니다. 문의할 때 이 번호를 알려 주세요: {qid}", "qid": qid})
         summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
                     abstain_reason=st.abstain_reason, cited=st.cited, degraded=st.degraded, engine=ENGINE)
     return {
-        "question": q.question,
+        "qid": qid,
+        "question": None if st.abstain_reason == "PRIVACY_RESTRICTED" else q.question,   # 신상이 든 질문은 되돌려 쓰지 않는다
         "route": st.route_pred, "route_conf": st.route_conf,
         "verdict": st.verdict,
         "degraded": st.degraded,
         "answer": st.answer,
         "abstain_reason": st.abstain_reason,
+        "message": MESSAGES.get(st.abstain_reason),
+        "abstain_detail": st.abstain_detail if st.abstain_reason else None,
         "confidence": st.answer_confidence,
         "cited": st.cited,
         "evidence": [{"type": e["source_type"], "source": e.get("article_no") or e["source_id"]}
@@ -164,6 +196,7 @@ _HTML = """<!doctype html><html lang=ko><meta charset=utf-8>
 </div>
 <div id=out></div>
 <script>
+const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
 function fill(t){document.getElementById('q').value=t;go()}
 async function go(){
  const q=document.getElementById('q').value.trim(); if(!q)return;
@@ -178,8 +211,9 @@ async function go(){
    <span class=tag>route: ${d.route} (${(d.route_conf||0).toFixed(2)})</span>
    ${d.degraded?`<span class="tag abstain">LLM 없음: 근거만 나열</span>`:''}
    ${d.abstain_reason?`<span class="tag abstain">${d.abstain_reason}</span>`:''}
-   <div class=answer style="margin-top:.6rem">${(d.answer||'근거가 부족하여 답변하지 않습니다.').replace(/</g,'&lt;')}</div>
-   <div class=meta>근거: ${[...new Set((d.evidence||[]).map(e=>e.type+':'+e.source))].join(', ')||'—'} · ${d.elapsed_ms}ms</div>
+   <div class=answer style="margin-top:.6rem">${esc(d.answer||d.message||'')}</div>
+   ${d.abstain_detail?`<div class=meta>까닭: ${esc(d.abstain_detail)}</div>`:''}
+   <div class=meta>근거: ${[...new Set((d.evidence||[]).map(e=>e.type+':'+e.source))].join(', ')||'—'} · ${d.elapsed_ms}ms · ${d.qid}</div>
    <div class=disc>${d.disclaimer}</div>
   </div>`;
  }catch(e){out.innerHTML='<p>오류: '+e+'</p>'}
@@ -306,6 +340,29 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
         assert len({x["qid"] for x in done}) == len(done) == 8, [x["qid"] for x in done]   # 받은 요청 4개 × 기동 2번
         assert all(x["degraded"] is True and x["backbone"] is None for x in done), done[0]
         assert not any(Path(d).glob("data")), "기동한 폴더 아래에 trace 를 만들었다"
+        assert all(datetime.fromisoformat(x["at"]).tzinfo for x in done)
+        assert os.name != "posix" or TRACE.stat().st_mode & 0o777 == 0o600, oct(TRACE.stat().st_mode)
+
+        # 거절: 사유마다 안내 문구와 까닭. 개인정보 질문은 기록에도 응답에도 원문이 없다. 모르는 사유 코드와 버그는 번호가 든 500 이다
+        def scripted(question, qid, tr, agents, use_llm=True):
+            st = RunState(run_id="t", qid=qid, question=question, system="proposed", abstain_detail="까닭")
+            st.verdict, st.abstain_reason = "ABSTAIN", question
+            return st
+        real, get_engine = get_engine, lambda name: scripted
+        with TestClient(app, base_url="http://localhost") as c:
+            for reason in get_args(AbstainReason):
+                got = c.post("/query", json={"question": reason}).json()
+                assert (got["message"], got["abstain_detail"], got["answer"]) == (MESSAGES[reason], "까닭", None), got
+            logging.disable()   # 일부러 낸 오류의 긴 기록을 화면에 쌓지 않는다
+            bug = c.post("/query", json={"question": "NO_SUCH_REASON"})
+            logging.disable(logging.NOTSET)
+        last = [json.loads(x) for x in TRACE.read_text(encoding="utf-8").split("\n") if x][-1]
+        assert bug.status_code == 500 and bug.json()["qid"] == last["qid"] and "NO_SUCH_REASON" not in bug.text, bug.text
+        assert (last["tool"], last["error"], last.get("verdict")) == ("_run", "ValidationError", None), last
+        get_engine = real
+        with TestClient(app, base_url="http://localhost") as c:
+            got = c.post("/query", json={"question": "홍길동 010-1234-5678 확진 여부 알려줘"})
+        assert got.json()["message"] == MESSAGES["PRIVACY_RESTRICTED"] and "홍길동" not in got.text + TRACE.read_text(encoding="utf-8"), got.text
 
         # 에이전트 판: LLM 이 없으면 503(규칙판으로 바뀌지 않는다), use_llm=false 는 422
         def dead(*a, **kw):

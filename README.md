@@ -93,6 +93,8 @@ HF_HUB_OFFLINE=0 PYTHONPATH=src python -m rca.tools.docs
 #    the response marks such an answer with "degraded": true. Only JSON requests (Content-Type: application/json) from this site are accepted,
 #    and the Host must be in RCA_ALLOWED_HOSTS (comma-separated host names without a port, default localhost,127.0.0.1).
 #    A question longer than 1,000 characters gets HTTP 422.
+#    A refusal says in Korean why and what to do next ("message"), names the cause when it is known ("abstain_detail"),
+#    and every reply has a "qid" to find its lines in the log. An internal error gives HTTP 500 with that qid and no answer.
 PYTHONPATH=src uvicorn rca.api:app --port 8000 --workers 1
 #   → http://localhost:8000  (single-page UI)
 #    RCA_ENGINE=multi (or single) runs the LLM agents instead. They need a server with tool calling, for example
@@ -227,7 +229,7 @@ leave-one-out gives it the opposite sign (+0.014).
 
 ## Notice
 
-The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git); a question refused as person-identifying leaves only a summary line (verdict and reason code) without its text. Nothing is sent to a tracing service: the LangGraph engine ignores LangSmith settings in the environment. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is. The engines `multi` and `single` send it the question, its parts and what the tools found.
+The output of this repository is **not medical or legal advice**; it is reference material grounded in public statistics and statutes. The source data contain no personal records. Questions that pass the privacy screen are logged in full in `data/runs/api.jsonl` in this repository, wherever the server was started (the folder is ignored by git, and only the user who started the server can read the file); a question refused as person-identifying leaves only a summary line (time, verdict and reason code) without its text, and the reply does not repeat it. Nothing is sent to a tracing service: the LangGraph engine ignores LangSmith settings in the environment. When an LLM endpoint is reachable, a question that passes the privacy screen is sent to it for routing unless the request sets `use_llm` to false, and every answered question is also sent to it, with its evidence, for answer generation, whatever `use_llm` is. The engines `multi` and `single` send it the question, its parts and what the tools found.
 Statute full texts are not redistributed but reproduced via `scripts/fetch_law.py` (source: 법제처 / Ministry of Government Legislation, KOGL).
 
 ## License
