@@ -7,9 +7,10 @@ qid 는 api_ + 무작위 12자리 16진수라 재기동해도 같은 파일 안�
 trace 의 backbone 은 비워 두고, LLM 응답을 쓴 줄(라우터·답변 생성)에 응답이 밝힌 model 과 토큰 수를 적는다. 읽을 수
 없는 응답(JSON 이 아님 등)은 model 없이 토큰 0 으로 남는다(라우터는 규칙 폴백 줄 — 형식이 틀린 응답도 같다, 답변
 생성은 ok=false 인 llm 줄). LLM 에 닿지 못해 근거 나열로 대신한 답은 응답과 _run 줄의 degraded=true 로 표시한다.
-엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서). 실행판은 RCA_ENGINE(graph 기본 = LangGraph StateGraph,
-loop = 반복문 기준판, multi = LLM 감독과 담당 셋, single = LLM 에이전트 하나)이고 _run 줄의 engine 에 적힌다. multi·single 은
-LLM 이 있어야 한다: 서버에 닿지 못하면 503, use_llm=false 면 422 이다(규칙판으로 조용히 바뀌지 않는다).
+엔드포인트는 sync def(블로킹 LLM·검색을 threadpool에서). 실행판은 RCA_ENGINE 이 고른다: auto(기본) = graph 가 먼저 답하고, 거절한
+질문만 LLM 서버가 있을 때 multi 에 넘긴다. graph = LangGraph StateGraph, loop = 반복문 기준판, multi = LLM 감독과 담당 셋, single = LLM
+에이전트 하나. 답한 실행판이 응답과 _run 줄의 engine 에 적힌다. multi·single 만 쓰게 하면 LLM 이 있어야 한다: 서버에 닿지
+못하면 503, use_llm=false 면 422 이다(규칙판으로 조용히 바뀌지 않는다).
 
 다른 사이트에서 보낸 요청은 받지 않는다: /query 는 Content-Type 이 application/json 인 요청만 받고(415), 브라우저가
 다른 사이트라고 밝힌 요청(Sec-Fetch-Site·Origin)과 읽을 수 없는 Origin('http://[' 등)은 거부한다(403). Host 는
@@ -75,7 +76,7 @@ def sources(agents) -> dict:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    _state["run"] = get_engine(ENGINE)   # 실행판(RCA_ENGINE: graph 기본, loop 기준판)
+    _state["run"] = get_engine(ENGINE)
     _state["agents"] = Agents()          # 모델·DB 1회 로드
     _state["n"], _state["sources"] = 0, sources(_state["agents"])
     TRACE.parent.mkdir(parents=True, exist_ok=True)   # 기록에는 질문의 글이 남는다: 서버를 띄운 사람만 읽고 쓴다
@@ -90,7 +91,7 @@ app.add_middleware(TrustedHostMiddleware,
                    allowed_hosts=[h.strip() for h in os.environ.get("RCA_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
                                   if h.strip()])
 TRACE = Path(__file__).resolve().parents[2] / "data/runs/api.jsonl"   # 저장소 기준(.gitignore 의 data/runs/)
-ENGINE = os.environ.get("RCA_ENGINE", "graph")   # graph = LangGraph StateGraph, loop = 반복문 기준판(같은 결과), multi·single = rca.multi
+ENGINE = os.environ.get("RCA_ENGINE", "auto")
 
 
 def same_site_json(request: Request) -> None:
@@ -120,7 +121,7 @@ async def invalid_body(request: Request, exc: RequestValidationError) -> JSONRes
 
 @app.exception_handler(LLMError)
 async def no_llm(request: Request, exc: LLMError) -> JSONResponse:
-    """multi·single 에서만 온다. graph·loop 는 LLM 이 없으면 규칙 라우팅과 근거 나열로 대신한다."""
+    """multi·single 에서만 온다. auto·graph·loop 는 LLM 이 없으면 규칙 라우팅과 근거 나열로 대신한다."""
     return JSONResponse(status_code=503, content={"detail": "LLM 서버에 닿지 않는다"})
 
 
@@ -141,7 +142,7 @@ def query(q: Q) -> dict:
     with tr.query(qid) as summ:
         summ["at"] = datetime.now().astimezone().isoformat(timespec="seconds")   # 평가 기록에는 넣지 않는다: 다시 돌린 기록과 그대로 비교한다
         try:
-            st = _state["run"](q.question, qid, tr, _state["agents"], use_llm=q.use_llm)
+            st = _state["run"](q.question, qid, tr, _state["agents"], system=ENGINE, use_llm=q.use_llm)
         except LLMError:
             raise
         except Exception as e:   # 모르는 사유 코드든 도구의 버그든 답하지 않고, 기록에서 찾을 번호를 준다
@@ -149,11 +150,11 @@ def query(q: Q) -> dict:
             logging.getLogger("uvicorn.error").exception("%s 를 처리하다 멈췄다", qid)
             return JSONResponse(status_code=500, content={"detail": f"처리하다 문제가 생겨 답하지 않습니다. 문의할 때 이 번호를 알려 주세요: {qid}", "qid": qid})
         summ.update(verdict=st.verdict, answer_confidence=st.answer_confidence,
-                    abstain_reason=st.abstain_reason, cited=st.cited, degraded=st.degraded, engine=ENGINE)
+                    abstain_reason=st.abstain_reason, cited=st.cited, degraded=st.degraded, engine=st.system)
     return {
         "qid": qid,
         "question": None if st.abstain_reason == "PRIVACY_RESTRICTED" else q.question,   # 신상이 든 질문은 되돌려 쓰지 않는다
-        "route": st.route_pred, "route_conf": st.route_conf,
+        "engine": st.system, "route": st.route_pred, "route_conf": st.route_conf,
         "verdict": st.verdict,
         "degraded": st.degraded,
         "answer": st.answer,
@@ -217,7 +218,8 @@ async function go(){
   const ab=d.verdict!=='ANSWER';
   out.innerHTML=`<div class=card>
    <span class="tag ${ab?'abstain':''}">${d.verdict}</span>
-   <span class=tag>route: ${d.route} (${(d.route_conf||0).toFixed(2)})</span>
+   <span class=tag>${{multi:'에이전트 팀',single:'에이전트 하나'}[d.engine]||'규칙판'}</span>
+   <span class=tag>route: ${d.route}${d.route_conf==null?'':` (${d.route_conf.toFixed(2)})`}</span>
    ${d.degraded?`<span class="tag abstain">LLM 없음: 근거만 나열</span>`:''}
    ${d.abstain_reason?`<span class="tag abstain">${d.abstain_reason}</span>`:''}
    <div class=answer style="margin-top:.6rem">${esc(d.answer||d.message||'')}</div>
@@ -243,6 +245,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
     from .state import RunState
 
     assert TRACE == Path(__file__).resolve().parents[2] / "data" / "runs" / "api.jsonl", "trace 경로가 저장소 기준이 아니다"
+    assert "RCA_ENGINE" in os.environ or get_engine(ENGINE).__name__ == "run_auto", ENGINE   # 따로 정하지 않으면 거절한 질문만 팀에 넘긴다
     replies: list = []   # 가짜 LLM 이 차례로 낼 응답 본문(dict 는 JSON 으로, str 은 그대로)
 
     class FakeLLM(BaseHTTPRequestHandler):   # 127.0.0.1 의 OpenAI 호환 흉내 — 모델을 돌리지 않는다
@@ -354,21 +357,25 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
         assert os.name != "posix" or TRACE.stat().st_mode & 0o777 == 0o600, oct(TRACE.stat().st_mode)
 
         # 거절: 사유마다 안내 문구와 까닭. 개인정보 질문은 기록에도 응답에도 원문이 없다. 모르는 사유 코드와 버그는 번호가 든 500 이다
-        def scripted(question, qid, tr, agents, use_llm=True):
-            st = RunState(run_id="t", qid=qid, question=question, system="proposed", abstain_detail="까닭")
+        use = ENGINE in ("multi", "single")   # 이 둘은 use_llm=false 를 받지 않는다
+
+        def scripted(question, qid, tr, agents, system, use_llm=True):
+            assert (system, use_llm) == (ENGINE, use)
+            st = RunState(run_id="t", qid=qid, question=question, system="multi", abstain_detail="까닭")
             st.evidence.append({"source_type": "sql", "source_id": "t", "text": "수두 — 합계: 30"})
             st.verdict, st.abstain_reason = "ABSTAIN", question
             return st
         real, get_engine = get_engine, lambda name: scripted
         with TestClient(app, base_url="http://localhost") as c:
             for reason in get_args(AbstainReason):
-                got = c.post("/query", json={"question": reason}).json()
-                assert (got["message"], got["abstain_detail"], got["answer"]) == (MESSAGES[reason], "까닭", None), got
+                got = c.post("/query", json={"question": reason, "use_llm": use}).json()
+                assert (got["message"], got["abstain_detail"], got["answer"], got["engine"]) == (MESSAGES[reason], "까닭", None, "multi"), got   # engine 은 답한 쪽이다
                 assert "환자 수" in got["evidence"][0]["source"], got   # 표 이름이 아니라 그 수가 무엇인지
             logging.disable()   # 일부러 낸 오류의 긴 기록을 화면에 쌓지 않는다
-            bug = c.post("/query", json={"question": "NO_SUCH_REASON"})
+            bug = c.post("/query", json={"question": "NO_SUCH_REASON", "use_llm": use})
             logging.disable(logging.NOTSET)
-        last = [json.loads(x) for x in TRACE.read_text(encoding="utf-8").split("\n") if x][-1]
+        *_, prev, last = [json.loads(x) for x in TRACE.read_text(encoding="utf-8").split("\n") if x]
+        assert (prev["tool"], prev["engine"]) == ("_run", "multi"), prev
         assert bug.status_code == 500 and bug.json()["qid"] == last["qid"] and "NO_SUCH_REASON" not in bug.text, bug.text
         assert (last["tool"], last["error"], last.get("verdict")) == ("_run", "ValidationError", None), last
         get_engine = real

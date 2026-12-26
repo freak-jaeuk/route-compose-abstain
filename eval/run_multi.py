@@ -1,13 +1,14 @@
-"""여러 부분으로 된 질문을 세 방식으로 돌려 견준다. 질문 글은 찍지 않는다.
+"""여러 부분으로 된 질문을 여러 방식으로 돌려 견준다. 질문 글은 찍지 않는다.
 
     rule   규칙판(rca.workflow) — LLM 없음
-    router 규칙판과 같고 경로만 LLM 이 고른다(데모 서버의 기본 설정). LLM 이 실패하면 규칙으로 고른다(데모와 같다. trace 의 route 줄 via 에 남는다)
+    router 규칙판과 같고 경로만 LLM 이 고른다(답변 글은 쓰지 않는다). LLM 이 실패하면 규칙으로 고른다(데모와 같다. trace 의 route 줄 via 에 남는다)
+    auto   데모 서버의 기본(rca.multi.run_auto): 규칙판이 먼저 답하고(경로 고르기와 답변 글은 LLM), 거절한 질문만 multi 에 넘긴다. 데모와 달리 팀이 답을 쓰기 전에 서버를 잃으면 거절로 덮지 않고 그 문항을 다시 한다
     single 에이전트 하나가 저장소 도구 셋을 직접 부른다(rca.multi.run_single)
     multi  감독이 담당 셋(통계·법령·관계)에게 맡긴다(rca.multi.run_multi)
     single_nocheck·multi_nocheck  위 둘에서 확인 담당(찾은 근거가 물음의 답인지 보는 LLM)만 뺀 것
 
-single·multi 는 도구 호출을 받는 LLM 서버가 있어야 한다(RCA_LLM_BASE, docs/IMPLEMENTATION.md). 채점은 eval/score_multi.py:
-답변 글이 아니라 부분마다 정답 근거가 있는지를 본다. LLM 방식은 답변 글까지 쓴다: 쓴 이가 근거로는 답할 수 없다고 적으면 거절이다. 온도 0 이어도 LLM 은 돌 때마다 조금 달라 --rep 번 되풀이하고, 두 방식의
+auto·single·multi 는 도구 호출을 받는 LLM 서버가 있어야 한다(RCA_LLM_BASE, docs/IMPLEMENTATION.md). 채점은 eval/score_multi.py:
+답변 글이 아니라 부분마다 정답 근거가 있는지를 본다. auto·single·multi 는 답변 글까지 쓴다: 쓴 이가 근거로는 답할 수 없다고 적으면 거절이다. 온도 0 이어도 LLM 은 돌 때마다 조금 달라 --rep 번 되풀이하고, 두 방식의
 차이는 문항을 다시 뽑는 부트스트랩 구간으로 낸다. 검색은 같은 검색어면 결과가 같으므로 한 실행 안에서 한 번만 한다. 그래서 먼저 도는
 방식만 검색 시간을 치른다: 180초 한도를 풀고(단계·호출·토큰 한도는 그대로) 시간은 LLM 의 것만 견준다. LLM 호출이 끊긴 문항은 세 번까지 다시 한다.
 
@@ -30,11 +31,14 @@ import math
 import os
 import random
 import sys
+import tempfile
 import time
 from collections import Counter, defaultdict
 from functools import partial
 from pathlib import Path
 from statistics import median
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "eval")]
@@ -135,7 +139,7 @@ def report(rows: list[dict]) -> str:
     for name in dict.fromkeys(r["sys"] for r in rows if r["writer"]):
         got = [r["answerable"] for r in rows if r["sys"] == name and r["writer"]]
         out.append(f"{name}, 글쓴이가 거절한 것: 답할 수 없는 질문 {len(got) - sum(got)}번, 답할 수 있는 질문 {sum(got)}번")
-    for a, b in (("multi", "single"), ("multi", "rule"), ("single", "rule"), ("router", "rule"), ("single", "router"), ("multi", "router"), ("multi", "multi_nocheck"), ("single", "single_nocheck")):
+    for a, b in (("multi", "single"), ("multi", "rule"), ("single", "rule"), ("router", "rule"), ("single", "router"), ("multi", "router"), ("auto", "rule"), ("auto", "router"), ("auto", "multi"), ("multi", "multi_nocheck"), ("single", "single_nocheck")):
         if {a, b} <= names:
             for what, hit in (("옳은 결과", lambda r: r["outcome"] in GOOD), ("해로운 답", lambda r: r["outcome"] == "harmful")):
                 out.append("{} − {}, {}: {:+.1f}%p [{:+.1f}, {:+.1f}]".format(a, b, what, *spread(rows, a, b, hit)))
@@ -144,6 +148,18 @@ def report(rows: list[dict]) -> str:
         v = {s: 100 * sum(r["outcome"] in GOOD for r in rows if r["sys"] == n) / sum(r["sys"] == n for r in rows) for s, n in teams.items()}
         out.append("담당별 기여(옳은 결과, %p): " + ", ".join(f"{k} {x:+.1f}" for k, x in shapley(v).items()) + f" · 아무도 없을 때 {v[frozenset()]:.1f}% → 셋 다 {v[frozenset(LEGS)]:.1f}%")
     return "\n".join(out)
+
+
+def engines(names: list[str]) -> dict:
+    """방식 이름 → 질문에 답하는 함수. 에이전트 방식을 고를 때만 rca.multi 를 부른다."""
+    from rca.workflow import run_query_graph
+    out = {"rule": partial(run_query_graph, use_llm=False), "router": partial(run_query_graph, use_llm=True)}
+    if set(names) - set(out):
+        from rca.multi import BUDGET, run_auto, run_multi, run_single   # langchain 이 필요하다
+        BUDGET["deadline_ms"] = 10 ** 9
+        out |= {"auto": partial(run_auto, strict=True), "single": run_single, "multi": run_multi, "single_nocheck": partial(run_single, check=False), "multi_nocheck": partial(run_multi, check=False)}
+        out |= {n: partial(run_multi, team=tuple(n.partition(":")[2].split("+"))) for n in names if ":" in n}
+    return out
 
 
 def main() -> None:
@@ -161,18 +177,12 @@ def main() -> None:
     from rca import llm
     from rca.orchestrator import Agents
     from rca.trace import Tracer, out_dir
-    from rca.workflow import run_query_graph
     qa = Path(a.qa).read_bytes()
     rows = [json.loads(l) for l in qa.decode().split("\n") if l.strip()]
-    systems = {"rule": partial(run_query_graph, use_llm=False), "router": partial(run_query_graph, use_llm=True)}
     names = ["multi:" + "+".join(s) for k in range(4) for s in itertools.combinations(LEGS, k)] if a.teams else a.sys.split(",")
     if set(names) - {"rule"} and not llm.ping():
         sys.exit(f"LLM 서버가 없다: {llm.BASE}")
-    if set(names) - {"rule", "router"}:
-        from rca.multi import BUDGET, run_multi, run_single   # langchain 이 필요하다
-        BUDGET["deadline_ms"] = 10 ** 9
-        systems |= {"single": run_single, "multi": run_multi, "single_nocheck": partial(run_single, check=False), "multi_nocheck": partial(run_multi, check=False)}
-        systems |= {n: partial(run_multi, team=tuple(n.partition(":")[2].split("+"))) for n in names if ":" in n}
+    systems = engines(names)
     if bad := set(names) - set(systems):
         sys.exit(f"모르는 방식: {', '.join(sorted(bad))}")
     out = out_dir(a.out, {r["qid"] for r in rows}, root=ROOT, resume=False)
@@ -224,6 +234,22 @@ if __name__ == "__main__":
         f = once(lambda q, k, min_score: [{"q": q}])
         f("a")[0]["q"] = "x"
         assert f("a") == [{"q": "a"}]
+        text = report(rs + [r | {"sys": "auto"} for r in rs if r["sys"] == "rule"])
+        assert "auto − rule, 옳은 결과: +0.0%p" in text and "auto − multi, 옳은 결과: -50.0%p" in text, text
+        from rca.state import RunState
+        from rca.trace import Tracer
+        ran = []
+
+        def fake(question="", qid="", *_, **kw):
+            ran.append(kw)
+            return RunState(run_id="t", qid=qid, question=question, system="t", verdict="ABSTAIN", abstain_reason="INSUFFICIENT_EVIDENCE")
+        with mock.patch.dict(sys.modules, {"rca.workflow": SimpleNamespace(run_query_graph=fake), "rca.multi": SimpleNamespace(BUDGET={}, run_auto=fake, run_multi=fake, run_single=fake)}), \
+                tempfile.TemporaryDirectory() as d:
+            made = engines(["auto"])
+            for name in ("rule", "router", "auto", "multi"):
+                run_one(name, made[name], 1, {"qid": "q", "question": "?", "kind": "k", "answerable": False, "parts": []}, Tracer(Path(d) / f"{name}.jsonl"), None)
+        assert ran == [{"system": "rule", "use_llm": False, "generate": False}, {"system": "router", "use_llm": True, "generate": False},
+                       {"system": "auto", "strict": True, "generate": True}, {"system": "multi", "generate": True}], ran   # auto 는 답변 글까지 쓰고, 팀이 서버를 잃으면 멈춘다
         print("run_multi.py self-check OK")
     else:
         main()

@@ -674,18 +674,19 @@ ENGINES = ("graph", "loop")
 
 
 def get_engine(name: str):
-    """평가 러너·데모 서버가 쓸 실행판. 'graph' = LangGraph StateGraph 판(rca.workflow.run_query_graph, 기본),
+    """평가 러너·데모 서버가 쓸 실행판. 'graph' = LangGraph StateGraph 판(rca.workflow.run_query_graph, 평가 러너의 기본),
     'loop' = 이 파일의 run_query(반복문 판, 기준). 둘은 같은 서명이고 같은 결과·trace 를 낸다(rca.workflow 의 자체 검사,
     docs/IMPLEMENTATION.md §4). 'graph' 는 langgraph 가 설치돼 있어야 한다.
     'multi' 와 'single' 은 LLM 이 도구를 부르는 판이다(rca.multi). 다른 결과를 내고 LLM 서버가 있어야 하므로 ENGINES 에 없다:
-    LLM 없이 도는 평가 러너는 고를 수 없고, 데모 서버(RCA_ENGINE)와 eval/run_multi.py 가 쓴다."""
+    LLM 없이 도는 평가 러너는 고를 수 없고, 데모 서버(RCA_ENGINE)와 eval/run_multi.py 가 쓴다. 'auto'(데모 서버의 기본)는 graph 가
+    먼저 답하고, graph 가 거절한 질문만 multi 에 넘긴다."""
     if name == "loop":
         return run_query
-    if name in ("multi", "single"):
+    if name in ("auto", "multi", "single"):
         from . import multi
-        return multi.run_multi if name == "multi" else multi.run_single
+        return getattr(multi, f"run_{name}")
     if name != "graph":
-        raise ValueError(f"모르는 실행판: {name} (graph·loop·multi·single)")
+        raise ValueError(f"모르는 실행판: {name} (auto·graph·loop·multi·single)")
     from .workflow import run_query_graph
     return run_query_graph
 

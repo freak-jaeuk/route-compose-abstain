@@ -53,7 +53,7 @@ Answer              Demo: LLM answer from the evidence; the LLM reports that the
 
 Each gate acts only when it is enabled. With a gate off, the query goes on: a router ABSTAIN is sent down the document path, a leg that fails leaves no evidence, an expired deadline skips the remaining legs, and the evidence gate then refuses because a planned leg has nothing to show; without the evidence gate a run can answer with half the evidence or none. The SQL tool also runs the privacy patterns itself before every query, so with the privacy gate off a matching question still gets no SQL result.
 
-The response of the demo API carries an identifier (`qid`, also on its log lines), the question (left out of a person-identifying refusal), route and route confidence, verdict, whether the answer is only the evidence list because the LLM was unreachable or gave a malformed reply (`degraded`), answer, abstain reason, a Korean notice for each of the 8 reasons (`message`: why, and what to do next), the cause when it is known (`abstain_detail`, for example "시도 아래 지역(서귀포)"), confidence, cited source IDs, the evidence list (for statistics, what the number counts and what the store does not have), the elapsed time, the statute's name and effective date with the day the statistics were fetched (`sources`, also in `/health`), and a disclaimer.
+The response of the demo API carries an identifier (`qid`, also on its log lines), the question (left out of a person-identifying refusal), the engine that answered (`engine`), route and route confidence (none from the agents), verdict, whether the answer is only the evidence list because the LLM was unreachable or gave a malformed reply (`degraded`), answer, abstain reason, a Korean notice for each of the 8 reasons (`message`: why, and what to do next), the cause when it is known (`abstain_detail`, for example "시도 아래 지역(서귀포)"), confidence, cited source IDs, the evidence list (for statistics, what the number counts and what the store does not have), the elapsed time, the statute's name and effective date with the day the statistics were fetched (`sources`, also in `/health`), and a disclaimer.
 
 **Planned, not built:** a separate Query Analyzer stage; decomposing COMPOSITE queries beyond one document and one statistics clause; a Verifier with a cross-source conflict check; the `CLARIFY` verdict; tool retries and fallback paths; a cost summary in the response.
 
@@ -239,7 +239,7 @@ Response → narrative (article citations) + numbers (aggregates) + sources
 
 If the reason is not recorded as a code, "what was missing" cannot be reconstructed after the fact — the whole error analysis table simply disappears.
 
-**Evidence gate**: an answer needs at least one piece of evidence from every planned leg (both halves of a COMPOSITE question); empty results, SQL results with a cell carrying the portal's `-1` no-count marker, and SQL results without any count count as missing, while a true count of 0 is an answer. Only with this gate does the "retrieval succeeded but evidence was insufficient" class of abstention become demonstrable. In the demo the LLM that writes the answer is a second gate: when it judges the answer unsupported by the evidence, the question is refused with the same code. An answer from statistics alone that counts people without calling them patients is refused as well. The committed evaluation writes no answer text, so this gate does not act there.
+**Evidence gate**: an answer needs at least one piece of evidence from every planned leg (both halves of a COMPOSITE question); empty results, SQL results with a cell carrying the portal's `-1` no-count marker, and SQL results without any count count as missing, while a true count of 0 is an answer. Only with this gate does the "retrieval succeeded but evidence was insufficient" class of abstention become demonstrable. In the demo the LLM that writes the answer is a second gate: when it judges the answer unsupported by the evidence, the question is refused with the same code. An answer from statistics alone that counts people without calling them patients is refused as well. The demo's default then hands the refused question to the agent team ([IMPLEMENTATION.md](IMPLEMENTATION.md) §3.5). The committed evaluation writes no answer text, so this gate does not act there.
 
 ---
 
@@ -261,7 +261,7 @@ planned:  step / token / per-tool limits → ABSTAIN(BUDGET_EXCEEDED)
 
 The budget decision lives in exactly one function (`Budget.exhausted`) and means "can the next call be started?" It is checked before each leg; a running leg is not interrupted. The step, token and per-tool limits are defined there, but the orchestrator never records the executed steps, so only the deadline can trigger. The plan has at most two legs, so there is no loop to bound.
 
-Honestly: the default engine is planned orchestration (a fixed plan per route) with no recovery loop, not an autonomous multi-agent system. Two later engines let an LLM choose the tools in a bounded loop: `multi` (a supervisor and three specialist agents) and `single` (one agent with all tools). In them the step, token and per-tool limits are enforced, and the gates are still code. They are described in [IMPLEMENTATION.md](IMPLEMENTATION.md) §3.5 and are not part of the committed evaluation.
+Honestly: the evaluated engine is planned orchestration (a fixed plan per route) with no recovery loop, not an autonomous multi-agent system. Two later engines let an LLM choose the tools in a bounded loop: `multi` (a supervisor and three specialist agents) and `single` (one agent with all tools). In them the step, token and per-tool limits are enforced, and the gates are still code. The demo server hands `multi` the questions that the pipeline refuses. They are described in [IMPLEMENTATION.md](IMPLEMENTATION.md) §3.5 and are not part of the committed evaluation.
 
 ---
 
@@ -310,7 +310,7 @@ A condition is the set of enabled abstention gates, passed to `run_query`. The e
 | Layer | Technology | Why |
 |---|---|---|
 | Language·API | Python 3.11, FastAPI, Pydantic v2 | A wrong verdict, route or reason code assigned to the state model fails immediately (Literal + validate_assignment); items appended to its evidence and cited lists are not checked |
-| Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`; a fixed plan per route), with the plain loop `run_query` kept as the reference engine | Explicit control over abstention: the gates are deterministic code nodes, and both engines give the same results. Only the 180-second deadline is enforced, and there are no retries. LLM agents (LangChain `create_agent` inside a `StateGraph`, `src/rca/multi.py`) are a separate choice of engine |
+| Orchestration | LangGraph `StateGraph` (`src/rca/workflow.py`; a fixed plan per route), with the plain loop `run_query` kept as the reference engine | Explicit control over abstention: the gates are deterministic code nodes, and both engines give the same results. Only the 180-second deadline is enforced, and there are no retries. LLM agents (LangChain `create_agent` inside a `StateGraph`, `src/rca/multi.py`) are separate engines; the demo server's default asks `multi` when the pipeline refuses |
 | Structured | SQLite (read-only) | Embedded; `sql.py` is SQLite-only, so a server database would need a new connector |
 | Vector | NumPy, in memory (213 × 1024 float32, cached in one `<chunk file>.emb.npz` per chunk file with the per-chunk text sha256 and the model name) | 213 chunks need no vector database. The documented server command runs one Uvicorn worker, so one process holds the models and writes the trace file |
 | Graph | Ladybug (embedded openCypher) | Kùzu upstream archived (2025-10) → successor fork. No server required |
@@ -335,7 +335,7 @@ Three answers to "so what makes this different from ordinary RAG?":
 
 ## 14. Limitations (honestly)
 
-- The default engine, and the committed evaluation, is planned orchestration, not an autonomous multi-agent system. The LLM agent engines (IMPLEMENTATION.md §3.5) came later; their limits are in IMPLEMENTATION.md §7.
+- The evaluated engine is planned orchestration, not an autonomous multi-agent system. The LLM agent engines (IMPLEMENTATION.md §3.5) came later; their limits are in IMPLEMENTATION.md §7.
 - Decree-to-Act links (`DELEGATES_TO`) are the largest edge type of the graph (168 of 303); they are citations, not checked to be delegations, and citations within one statute are not extracted.
 - Answer content is not scored: the evaluation generates no answer text, and EM/F1 and manual scoring are not built.
 - Domain independence is not tested: the system has run on one domain only, and its rules are written for that domain.

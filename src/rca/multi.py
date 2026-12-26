@@ -4,7 +4,7 @@
 
 감독(create_agent)은 ask_stats·ask_law·ask_graph 를 도구로 부르고, 그 도구마다 담당(create_agent) 하나가 돈다. 담당은 제 저장소
 도구 하나만 쥐고 무엇을 찾을지 고르며, 맡지 않을 수 있다(give_up). run_single 은 비교 기준판이다: 같은 모델·게이트·한도로
-에이전트 하나가 저장소 도구 셋을 직접 부른다.
+에이전트 하나가 저장소 도구 셋을 직접 부른다. run_auto 는 데모 서버의 기본이다: 규칙판이 먼저 답하고, 거절한 질문만 이 팀에 넘긴다.
 
 LLM 이 정한다: 어느 조각을 누구에게 어떤 차례로 맡기나, 어느 병·연도·조문을 찾나, 찾은 조문이 답이 되나, 담당이 거절한 조각을
 다른 담당에게 맡기나. 코드가 정한다(LLM 이 건너뛸 수 없다): 질문을 조각으로 자르기, 저장소로 가는 단 하나의 길(look_up), 조회문,
@@ -40,6 +40,7 @@ from . import orchestrator as O
 from .state import Budget, RunState, ToolCall
 from .tools import graph as graph_tool
 from .tools import sql as sql_tool
+from .workflow import run_query_graph
 
 BUDGET = dict(max_steps=40, max_calls_per_tool=16, max_tokens=80_000, deadline_ms=180_000)
 TURNS = {"supervisor": 8, "single": 14, "sql": 3, "document": 7, "graph": 3}   # 에이전트마다 LLM 을 부르는 횟수
@@ -127,8 +128,8 @@ _SAYS = re.compile(r"뭐라고|무엇이라고|(?:어떻게|뭘|무엇을)\s*하
 _BYLAW = re.compile(r"시행\s*(?:령|규칙)|대통령령")
 _HISTORY = re.compile(r"변화|변천|연혁|개정|신설|폐지|바뀌|바뀐|바꿔|달라[지진졌]|생겼|원래|본래|애초|당초|맨\s*처음|예전|옛날|과거|종전")   # 급과 조문은 지금 것뿐이다
 _OLD_LAW = re.compile(r"(?:개정|시행)(?:되기|하기)?\s*(?:이전|직전|전)\s*(?:의\s*)?(?:법|조문|규정|급)|(?<![가-힣])(?:옛|구|예전|이전|과거)\s*법(?!정|적)")
-_UNCOUNTED = re.compile(r"몇\s*(?:마리|두(?=[가이나]?(?:\s|$))|쌍|가구|집|살|세(?![가-힣])|시(?!도)|월|달|주|일(?!본)|퍼센트|프로|%)|며칠|(?<![가-힣])말(?:이|은|에게|한테)\s.*걸[리린렸]|(?<=년)\s*(?:초|말)(?=에|쯤|부터|까지|\s|$)(?!\s*기준)|추정|예측|전망|예상치|"
-                        r"(?:환자|감염자|확진자|발생자|사람|건|그|이)\s*(?:들\s*)?(?:중|가운데)(?=\S*\s.*(?:한국|우리\s*나라|국내|대한민국))")   # 건수에 없는 것: 사람 말고 다른 것의 수, 나이와 때, 한 해의 일부, 어림한 수, 국내에서 걸린 사람만의 수
+_UNCOUNTED = re.compile(r"경기(?:도의?)?\s*광주|몇\s*(?:마리|두(?=[가이나]?(?:\s|$))|쌍|가구|집|살|세(?![가-힣])|시(?!도)|월|달|주|일(?!본)|퍼센트|프로|%)|며칠|(?<![가-힣])말(?:이|은|에게|한테)\s.*걸[리린렸]|(?<=년)\s*(?:초|말)(?=에|쯤|부터|까지|\s|$)(?!\s*기준)|추정|예측|전망|예상치|"
+                        r"(?:환자|감염자|확진자|발생자|사람|건|그|이)\s*(?:들\s*)?(?:중|가운데)(?=\S*\s.*(?:한국|우리\s*나라|국내|대한민국))")   # 건수에 없는 것: 이름이 시도와 같은 시(경기도 광주시), 사람 말고 다른 것의 수, 나이와 때, 한 해의 일부, 어림한 수, 국내에서 걸린 사람만의 수
 _AFTER_YEAR = re.compile(r"(?<![가-힣])(?:그\s*)?(?:다음\s*해|이듬해)([는가를와](?![가-힣]))?")   # 앞에 적힌 연도의 다음 해('2019년에 몇 건이고 그다음 해에는')
 _NEXT = re.compile(r"(?:다음|직전|지난|이듬)\s*해|이듬해|전년|작년|올해|내년|재작년")       # 셈할 연도가 앞에 없는 해
 _HEAD = {"환자", "환자수", "감염", "감염자", "확진자", "발생자", "발생", "건수", "확진", "사례"}   # 바로 앞의 모르는 이름이 셀 것을 좁힌다('입원 환자', '집단감염', '문의 건수')
@@ -1318,6 +1319,22 @@ def run_multi(question: str, qid: str, tr, agents, system: str = "proposed", thr
 run_single = partial(run_multi, single=True)
 
 
+def run_auto(question: str, qid: str, tr, agents, system: str = "", use_llm: bool = True, strict: bool = False, **kw) -> RunState:
+    """규칙판(graph)이 먼저 답하고, 거절한 질문만 팀(multi)이 다시 찾는다: 쉬운 질문은 LLM 을 한두 번 부르고 끝난다. 개인정보 거절은 넘기지
+    않는다. 팀도 답하지 못하거나 LLM 서버에 닿지 못하면, 까닭이 적힌 규칙판의 거절이 답이다. system 에는 답한 쪽의 이름이 남는다.
+    팀이 답을 쓰는 마지막 호출만
+    실패하면 근거를 나열한 것이 답이다(_generate). strict 면 그 앞에서 서버를 잃은 것을 거절로 덮지 않고 LLMError 를 낸다(eval/run_multi.py 가 그 문항을 다시 한다)."""
+    st = run_query_graph(question, qid, tr, agents, system="graph", use_llm=use_llm, **kw)
+    if use_llm and st.verdict == "ABSTAIN" and st.abstain_reason != "PRIVACY_RESTRICTED" and (strict or llm.ping(1)):
+        try:
+            if (more := run_multi(question, qid, tr, agents, system="multi", **kw)).verdict == "ANSWER":
+                return more
+        except llm.LLMError:   # 팀이 도중에 서버를 잃었다
+            if strict:
+                raise
+    return st
+
+
 if __name__ == "__main__":   # PYTHONPATH=src python -m rca.multi — 저장소·모델·LLM 서버 없이 돈다(각본대로 답하는 가짜 서버)
     import io
     import os
@@ -1501,7 +1518,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.multi — 저장소�
             ("홍역은 어째서 2급이야", "GRAPH", ["왜"], ["왜"]), ("2023년 홍역은 왜 늘었어", "SQL", ["왜", "늘"], ["왜"]), ("2023년에 홍역은 몇 마리나 걸렸나", "SQL", ["마리"], ["몇 마리"]),
             ("2024년 초에 홍역이 몇 건", "SQL", ["초"], ["초"]), ("2023년 말 기준 홍역 건수", "SQL", [], []), ("그다음 해 홍역은 몇 건", "SQL", ["다음"], ["다음 해"]), ("2023년 홍역은 전년보다 늘었나", "SQL", ["전년", "늘"], []),
             ("2023년 홍역 환자 중에 국내에서 감염된 사람은 몇 명", "SQL", ["중"], ["환자 중"]), ("2023년 홍역 환자 중에 서울 사람은 몇 명", "SQL", [], []), ("2023년 홍역 환자 중 여성은 몇 명", "SQL", ["중", "여성"], []), ("2015년 홍역 때 환자가 몇 명", "SQL", [], []),
-            ("2023년 홍역이 747명이라고 들었는데 정말인가요", "SQL", [], []), ("홍역은 몇 살에 걸리나", "SQL", ["살"], ["몇 살"]), ("홍역은 어느 시도가 몇 건", "SQL", [], []), ("제42조에서 시행령에 맡긴 조문이 뭐예요", "GRAPH", [], []), ("제42조의 시행령 조문이 뭐라고 되어 있어", "GRAPH", ["시행령의 글"], []), ("홍역 추정 건수", "SQL", ["추정"], ["추정", "추정"]),
+            ("2023년 홍역이 747명이라고 들었는데 정말인가요", "SQL", [], []), ("2023년 경기도 광주시 홍역은 몇 건", "SQL", [], ["경기도 광주"]), ("2023년 경기도와 광주 홍역은 몇 건", "SQL", [], []), ("홍역은 몇 살에 걸리나", "SQL", ["살"], ["몇 살"]), ("홍역은 어느 시도가 몇 건", "SQL", [], []), ("제42조에서 시행령에 맡긴 조문이 뭐예요", "GRAPH", [], []), ("제42조의 시행령 조문이 뭐라고 되어 있어", "GRAPH", ["시행령의 글"], []), ("홍역 추정 건수", "SQL", ["추정"], ["추정", "추정"]),
             ("홍역 입원 환자는 몇 명", "SQL", ["입원"], ["입원"]), ("홍역 문의 건수", "SQL", [], ["문의"]), ("홍역 지역 감염은 몇 건", "SQL", ["지역"], ["지역"]), ("홍역 지역별 발생 건수", "SQL", [], []),
             ("홍역 외국인 환자는 몇 명", "SQL", ["외국인"], ["외국인"]), ("말이 홍역에 걸린 건 몇 건", "SQL", [], ["말이 홍역에 걸린"])):
         q = Question(text, fake)
@@ -1817,4 +1834,35 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.multi — 저장소�
             continue
         raise AssertionError(f"{err.__name__} 가 나지 않았다")
     print("에이전트 하나·틀린 응답·한도·서버 없음 OK")
+
+    def says(name: str, verdict: str | Exception, why: str | None = None):
+        def engine(question, qid, tr, agents, system="", use_llm=True, **kw):
+            ran.append(name)
+            assert (use_llm, kw) == (use or name == "multi", {"generate": False}), (name, use_llm, kw)   # 받은 것을 그대로 넘긴다
+            if isinstance(verdict, Exception):
+                raise verdict
+            return RunState(run_id="t", qid=qid, question=question, system=system, verdict=verdict, abstain_reason=why)
+        return engine
+    NOT_FOUND = ("ABSTAIN", "INSUFFICIENT_EVIDENCE")
+    for first, then, up, use, want, order in (
+            (("ANSWER",), ("ANSWER",), True, True, "graph", ["graph"]),                     # 규칙판이 답하면 팀을 부르지 않는다
+            (NOT_FOUND, ("ANSWER",), True, True, "multi", ["graph", "multi"]),
+            (("ABSTAIN", "OUT_OF_SCHEMA"), NOT_FOUND, True, True, "graph", ["graph", "multi"]),   # 둘 다 거절하면 규칙판의 까닭을 보인다
+            (NOT_FOUND, (llm.LLMError("끊김"),), True, True, "graph", ["graph", "multi"]),
+            (("ABSTAIN", "PRIVACY_RESTRICTED"), ("ANSWER",), True, True, "graph", ["graph"]),
+            (NOT_FOUND, ("ANSWER",), False, True, "graph", ["graph"]),
+            (NOT_FOUND, ("ANSWER",), True, False, "graph", ["graph"])):
+        ran = []
+        with mock.patch.dict(globals(), run_query_graph=says("graph", *first), run_multi=says("multi", *then)), mock.patch.object(llm, "ping", lambda timeout=5: up):
+            got = run_auto("질문", "q", None, None, use_llm=use, generate=False)
+            assert (got.system, ran) == (want, order) and got.abstain_reason == (None if got.verdict == "ANSWER" else first[1]), (first, then, up, use, got, ran)
+    with mock.patch.dict(globals(), run_query_graph=says("graph", *NOT_FOUND), run_multi=says("multi", llm.LLMError("끊김"))), mock.patch.object(llm, "ping", lambda timeout=5: False):
+        use = True
+        try:
+            run_auto("질문", "q", None, None, strict=True, generate=False)
+        except llm.LLMError:
+            pass
+        else:
+            raise AssertionError("strict 인데 끊긴 서버를 거절로 덮었다")
+    print("규칙판 먼저, 거절하면 팀 OK")
     print("multi.py self-check OK")
