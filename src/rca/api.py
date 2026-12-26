@@ -43,7 +43,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .llm import LLMError
-from .orchestrator import Agents, get_engine
+from .orchestrator import Agents, get_engine, label
 from .state import AbstainReason
 from .tools.sql import AS_OF, YEAR_MAX, YEAR_MIN
 from .trace import Tracer
@@ -162,7 +162,7 @@ def query(q: Q) -> dict:
         "abstain_detail": st.abstain_detail if st.abstain_reason else None,
         "confidence": st.answer_confidence,
         "cited": st.cited,
-        "evidence": [{"type": e["source_type"], "source": e.get("article_no") or e["source_id"]}
+        "evidence": [{"type": e["source_type"], "source": label(e)}
                      for e in st.evidence],
         "elapsed_ms": int((time.perf_counter() - t0) * 1000),
         "sources": _state["sources"],
@@ -356,6 +356,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
         # 거절: 사유마다 안내 문구와 까닭. 개인정보 질문은 기록에도 응답에도 원문이 없다. 모르는 사유 코드와 버그는 번호가 든 500 이다
         def scripted(question, qid, tr, agents, use_llm=True):
             st = RunState(run_id="t", qid=qid, question=question, system="proposed", abstain_detail="까닭")
+            st.evidence.append({"source_type": "sql", "source_id": "t", "text": "수두 — 합계: 30"})
             st.verdict, st.abstain_reason = "ABSTAIN", question
             return st
         real, get_engine = get_engine, lambda name: scripted
@@ -363,6 +364,7 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.api — 모델·GPU�
             for reason in get_args(AbstainReason):
                 got = c.post("/query", json={"question": reason}).json()
                 assert (got["message"], got["abstain_detail"], got["answer"]) == (MESSAGES[reason], "까닭", None), got
+                assert "환자 수" in got["evidence"][0]["source"], got   # 표 이름이 아니라 그 수가 무엇인지
             logging.disable()   # 일부러 낸 오류의 긴 기록을 화면에 쌓지 않는다
             bug = c.post("/query", json={"question": "NO_SUCH_REASON"})
             logging.disable(logging.NOTSET)

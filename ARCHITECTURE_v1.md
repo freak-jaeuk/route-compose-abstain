@@ -20,8 +20,8 @@ Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Resu
 >   least 0.6, or 0.55 when a question is sent to DOCUMENT by its article number), so `LOW_ROUTER_CONFIDENCE`
 >   fires only when no keyword matches and the question was not sent there.
 >   `SOURCE_CONFLICT` has no emitter.
-> - **§5** — The Composite Agent and the Verifier are not built: nothing checks whether an answer is supported by its
->   evidence, and the demo LLM's "supported?" answer only lowers confidence to 0.1. The Document Agent searches article
+> - **§5** — The Composite Agent and the Verifier are not built: no separate step checks whether an answer is supported by its
+>   evidence. The demo LLM that writes the answer says so itself, and its "no" refuses the question (docs/IMPLEMENTATION.md §7). The Document Agent searches article
 >   chunks of the Act only (JSONL built from the statute JSON), with one chunking mode. The Graph Agent has 3 templates, chosen by rules, and no free-form fallback.
 >   The encoder and oracle routers are not built. The rule router counts keywords per route (no regex or schema
 >   vocabulary), and the LLM router asks the server for a fixed JSON schema, parses the text from the first `{` to the last `}` of the reply as one JSON object, and falls back to the rules if that fails.

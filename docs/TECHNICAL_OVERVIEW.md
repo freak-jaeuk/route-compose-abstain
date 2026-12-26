@@ -47,12 +47,13 @@ Tools               query_structured_data │ retrieve_documents │ query_knowl
 Evidence gate       A planned leg without evidence → ABSTAIN(INSUFFICIENT_EVIDENCE)
   │
   ▼
-Answer              Demo: LLM answer from the evidence. Evaluation: verdict + heuristic confidence, no answer text
+Answer              Demo: LLM answer from the evidence; the LLM reports that the evidence does not support one
+                    → ABSTAIN(INSUFFICIENT_EVIDENCE). Evaluation: verdict + heuristic confidence, no answer text
 ```
 
 Each gate acts only when it is enabled. With a gate off, the query goes on: a router ABSTAIN is sent down the document path, a leg that fails leaves no evidence, an expired deadline skips the remaining legs, and the evidence gate then refuses because a planned leg has nothing to show; without the evidence gate a run can answer with half the evidence or none. The SQL tool also runs the privacy patterns itself before every query, so with the privacy gate off a matching question still gets no SQL result.
 
-The response of the demo API carries an identifier (`qid`, also on its log lines), the question (left out of a person-identifying refusal), route and route confidence, verdict, whether the answer is only the evidence list because the LLM was unreachable or gave a malformed reply (`degraded`), answer, abstain reason, a Korean notice for each of the 8 reasons (`message`: why, and what to do next), the cause when it is known (`abstain_detail`, for example "시도 아래 지역(서귀포)"), confidence, cited source IDs, the evidence list, the elapsed time, the statute's name and effective date with the day the statistics were fetched (`sources`, also in `/health`), and a disclaimer.
+The response of the demo API carries an identifier (`qid`, also on its log lines), the question (left out of a person-identifying refusal), route and route confidence, verdict, whether the answer is only the evidence list because the LLM was unreachable or gave a malformed reply (`degraded`), answer, abstain reason, a Korean notice for each of the 8 reasons (`message`: why, and what to do next), the cause when it is known (`abstain_detail`, for example "시도 아래 지역(서귀포)"), confidence, cited source IDs, the evidence list (for statistics, what the number counts and what the store does not have), the elapsed time, the statute's name and effective date with the day the statistics were fetched (`sources`, also in `/health`), and a disclaimer.
 
 **Planned, not built:** a separate Query Analyzer stage; decomposing COMPOSITE queries beyond one document and one statistics clause; a Verifier with a cross-source conflict check; the `CLARIFY` verdict; tool retries and fallback paths; a cost summary in the response.
 
@@ -238,7 +239,7 @@ Response → narrative (article citations) + numbers (aggregates) + sources
 
 If the reason is not recorded as a code, "what was missing" cannot be reconstructed after the fact — the whole error analysis table simply disappears.
 
-**Evidence gate**: an answer needs at least one piece of evidence from every planned leg (both halves of a COMPOSITE question); empty results, SQL results with a cell carrying the portal's `-1` no-count marker, and SQL results without any count count as missing, while a true count of 0 is an answer. Only with this gate does the "retrieval succeeded but evidence was insufficient" class of abstention become demonstrable. **Planned, not built:** abstaining when the LLM judges its answer unsupported by the evidence. The demo asks the LLM, but a "no" only lowers the confidence to 0.1; the answer is still returned.
+**Evidence gate**: an answer needs at least one piece of evidence from every planned leg (both halves of a COMPOSITE question); empty results, SQL results with a cell carrying the portal's `-1` no-count marker, and SQL results without any count count as missing, while a true count of 0 is an answer. Only with this gate does the "retrieval succeeded but evidence was insufficient" class of abstention become demonstrable. In the demo the LLM that writes the answer is a second gate: when it judges the answer unsupported by the evidence, the question is refused with the same code. An answer from statistics alone that counts people without calling them patients is refused as well. The committed evaluation writes no answer text, so this gate does not act there.
 
 ---
 

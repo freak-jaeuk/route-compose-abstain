@@ -3,13 +3,13 @@
 orchestrator.run_query(반복문 판, 기준)를 노드 그래프로 옮긴 것이다. 거절 게이트는 LLM 에 맡기지 않고 결정적 코드
 노드로 둔다. 노드:
     privacy_gate → router → sql·document·graph(경로 다리, 계획 순서대로; COMPOSITE = document 다음 sql)
-                 → evidence_gate → compose,   어느 게이트든 막으면 → abstain
+                 → evidence_gate → compose,   어느 게이트든 막거나 답을 쓴 LLM 이 근거로는 답할 수 없다고 하면 → abstain
 다리 노드는 다리를 시작하기 전에 180초 시간 한도를 확인하고, 그 다리의 켜진 거절 사유가 나오면 바로 abstain 으로 간다.
 다리·라우터·답변 생성의 몸통은 orchestrator 의 함수(_leg·route·_generate)를 그대로 쓴다. 그래서 두 판이 같은
 도구를 같은 순서로 부르고 같은 trace 줄을 쓴다. Tracer·도구·켜진 거절 사유는 config["configurable"] 로 들어오므로
 게이트 조합(Shapley 의 32조건)마다 다시 컴파일하지 않는다.
 
-recursion_limit 은 예산이 아니다: LangGraph 가 한 실행에서 거치는 단계 수의 안전망이고(가장 긴 경로가 6단계),
+recursion_limit 은 예산이 아니다: LangGraph 가 한 실행에서 거치는 단계 수의 안전망이고(가장 긴 경로가 7단계),
 넘으면 사유 코드가 아니라 예외로 멈춘다. 예산은 run_query 와 같이 다리 앞의 180초 확인 하나뿐이다.
 
 그림(오프라인, 텍스트):  PYTHONPATH=src python -c "from rca.workflow import APP; print(APP.get_graph().draw_mermaid())"
@@ -96,6 +96,8 @@ def compose(s: S, config) -> dict:
         st.verdict, st.answer_confidence = "ANSWER", min(0.9, 0.5 + 0.1 * len(st.evidence))
     else:
         answer, conf = O._generate(st, c["tr"])
+        if conf <= 0.1 and "INSUFFICIENT_EVIDENCE" in c["on"]:   # 근거로는 답할 수 없다(_generate)
+            return {"st": st, "stop": ("INSUFFICIENT_EVIDENCE", 0.1)}
         st.verdict, st.answer, st.answer_confidence = "ANSWER", answer, conf
     return {"st": st}
 
@@ -127,7 +129,7 @@ def build():
     for name, dests in paths.items():
         g.add_conditional_edges(name, _next, dests)
     g.add_conditional_edges("evidence_gate", lambda s: "abstain" if s.get("stop") else "compose", ["abstain", "compose"])
-    g.add_edge("compose", END)
+    g.add_conditional_edges("compose", lambda s: "abstain" if s.get("stop") else END, ["abstain", END])
     g.add_edge("abstain", END)
     return g.compile()
 
@@ -287,5 +289,10 @@ if __name__ == "__main__":   # PYTHONPATH=src python -m rca.workflow — 저장�
             law = SimpleNamespace(docs=SimpleNamespace(look=lambda q: look))
             a, b = (run(fn, script, O.ALL_TRIGGERS, False, d, law) for fn in ENGINES.values())
             assert a == b and (a[0]["route_pred"], a[0]["verdict"], a[0]["abstain_reason"]) == want and a[0]["abstain_detail"] == look.why, (look, a, b)
+        # 답을 쓰는 LLM 이 근거로는 답할 수 없다고 하면 두 판 모두 거절하고 그 글은 어디에도 싣지 않는다. 그 장치를 끄면 그 글이 답이다
+        with mock.patch.object(O, "_generate", lambda st, tr: ("근거에 없다", 0.1)):
+            for on, want in ((O.ALL_TRIGGERS, ("ABSTAIN", "INSUFFICIENT_EVIDENCE", None, None)), (O.ALL_TRIGGERS - {"INSUFFICIENT_EVIDENCE"}, ("ANSWER", None, None, "근거에 없다"))):
+                a, b = (run(fn, ("SQL", 0.9, False, {"SQL": None}, None), on, True, d) for fn in ENGINES.values())
+                assert a == b and tuple(a[0][k] for k in ("verdict", "abstain_reason", "abstain_detail", "answer")) == want, (on, a, b)
     assert "privacy_gate" in APP.get_graph().draw_mermaid()
     print(f"workflow.py self-check OK — 각본 {len(SCRIPTS)}개 × 거절 조합 {len(ON_SETS)} × 생성 2 = {n}회 같음")
