@@ -3,7 +3,7 @@
 orchestrator.run_query(반복문 판, 기준)를 노드 그래프로 옮긴 것이다. 거절 게이트는 LLM 에 맡기지 않고 결정적 코드
 노드로 둔다. 노드:
     privacy_gate → router → sql·document·graph(경로 다리, 계획 순서대로; COMPOSITE = document 다음 sql)
-                 → evidence_gate → compose,   어느 게이트든 막거나 답을 쓴 LLM 이 근거로는 답할 수 없다고 하면 → abstain
+                 → evidence_gate → compose,   어느 게이트든 막거나 답을 쓴 뒤의 판정(orchestrator._generate)이 거절하면 → abstain
 다리 노드는 다리를 시작하기 전에 180초 시간 한도를 확인하고, 그 다리의 켜진 거절 사유가 나오면 바로 abstain 으로 간다.
 다리·라우터·답변 생성의 몸통은 orchestrator 의 함수(_leg·route·_generate)를 그대로 쓴다. 그래서 두 판이 같은
 도구를 같은 순서로 부르고 같은 trace 줄을 쓴다. Tracer·도구·켜진 거절 사유는 config["configurable"] 로 들어오므로

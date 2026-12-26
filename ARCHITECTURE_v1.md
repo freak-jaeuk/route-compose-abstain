@@ -9,7 +9,7 @@ Related documents: [Research Plan](docs/RESEARCH_PLAN_v2.md) · [Evaluation Resu
 > earlier draft in an insurance domain, and only some passages were corrected after the code was written. What runs
 > today is recorded in [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md). Differences from the shipped code, by section:
 >
-> - **§1–§3** — The evaluation calls no LLM (rule router, answer generation off); the LLM is called only by the demo server, by the LLM agent engines (`src/rca/multi.py`, added later; see docs/IMPLEMENTATION.md §3.5) and, when an endpoint is up, by the `llm.py`/`router.py` self-checks on fixed test strings. The points below describe the engine `graph`.
+> - **§1–§3** — The evaluation calls no LLM (rule router, answer generation off); the LLM is called only by the demo server, by the LLM agent engines (`src/rca/multi.py`, added later; see docs/IMPLEMENTATION.md §3.5), by two test tools outside the committed evaluation (`eval/run_multi.py`, `eval/bench_llm_backend.py`) and, when an endpoint is up, by the `llm.py`/`router.py` self-checks on fixed test strings. The points below describe the engine `graph`.
 >   Data collection and the first model download need the network, and the demo server calls its LLM endpoint. There is no Query Analyzer stage, no
 >   decomposition of COMPOSITE queries beyond one document clause and one statistics clause (the document leg runs on
 >   the first, then the SQL leg on the second; nothing integrates or cross-checks the two), no tool retries
